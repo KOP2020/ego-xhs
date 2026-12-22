@@ -36,10 +36,22 @@ async function images(note, selected) {
   }
   return files
 }
+export function cacheEntry(state, id, entry) {
+  delete state.cache[id]
+  state.cache[id] = entry
+  const keys = Object.keys(state.cache)
+  if (keys.length > 60) delete state.cache[keys[0]]
+}
+
 export async function read(ctx, input, mode) {
   const { state, opts } = ctx
   const wanted = mode === 'comments' || !!opts.comments || !!opts['with-replies']
-  const key = JSON.stringify([opts.limit, !!opts['with-replies']])
+  const key = JSON.stringify([
+    opts['comment-limit'] ?? opts.limit,
+    !!opts['with-replies'],
+    !!opts.threads,
+    opts['expand-thread'] || '',
+  ])
   let url = target(state.links[input] || state.aliases[input] || input)
   if (opts.refresh && state.aliases[input]) url = target(input)
   let id = noteId(url)
@@ -47,7 +59,7 @@ export async function read(ctx, input, mode) {
   let note = cached?.note,
     discussion = cached?.threads[key]
   if (opts.refresh || !note || (wanted && !discussion)) {
-    const p = await ctx.page('detail')
+    const p = await ctx.page(ctx.detailRole || 'detail')
     const current = await p.url()
     if (current.startsWith('https:')) await check(p)
     if (!id || opts.refresh || id !== noteId(current)) await navigate(ctx, p, url)
@@ -81,9 +93,7 @@ export async function read(ctx, input, mode) {
       if (noteId(await p.url()) !== id) throw Error('评论加载期间笔记已改变')
       cached.threads[key] = discussion
     }
-    state.cache[id] = cached
-    const keys = Object.keys(state.cache)
-    if (keys.length > 30) delete state.cache[keys[0]]
+    cacheEntry(state, id, cached)
   } else ctx.stats.cache_hits++
   if (mode === 'comments') return { id, pageUrl: note.pageUrl, ...discussion }
   const result = { ...note }

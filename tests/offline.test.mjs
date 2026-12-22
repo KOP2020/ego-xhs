@@ -55,7 +55,7 @@ test('search results preserve signed URL and merge related queries', () => {
   const f = fixture(
     '<section class="note-item"><a class="cover mask" href="/search_result/' +
       id +
-      '?xsec_token=abc"></a><div class="title">OpenCLI</div><span class="like-wrapper"><span class="count">9</span></span></section>',
+      '?xsec_token=abc"></a><div class="title">sample</div><span class="like-wrapper"><span class="count">9</span></span></section>',
   )
   const [r] = f.evaluate(buildSearchExtractJs('www.xiaohongshu.com'))
   assert.equal(r.likes, '9')
@@ -71,13 +71,13 @@ test('search results preserve signed URL and merge related queries', () => {
 test('related words and filters remain bound to the keyword', () => {
   const f = fixture(
     '<div class="tab-scroll-container"><div class="content-container"><div class="tab active">综合</div><div class="tab">安装</div></div></div>',
-    home + '/search_result_ai?keyword=OpenCLI',
+    home + '/search_result_ai?keyword=sample',
   )
-  assert.equal(f.evaluate(buildSuggestExtractJs('OpenCLI'))[0].suggestion, '安装')
+  assert.equal(f.evaluate(buildSuggestExtractJs('sample'))[0].suggestion, '安装')
   assert.throws(() => resolveSearchFilters({ sort: 'not-real' }))
   const filters = resolveSearchFilters({ sort: 'latest', 'note-type': 'image', 'publish-time': 'week' })
   assert.equal(filters[2].option[0], '一周内')
-  new vm.Script(buildApplySearchFiltersJs(filters, 'www.xiaohongshu.com', 'OpenCLI'))
+  new vm.Script(buildApplySearchFiltersJs(filters, 'www.xiaohongshu.com', 'sample'))
 })
 test('detail ignores recommended cards and reads video duration', () => {
   const f = fixture(
@@ -174,4 +174,77 @@ test('zero placeholder without loaded comments is unconfirmed', async () => {
   const result = await comments(p, { limit: 10 })
   assert.equal(result.partial, true)
   assert.equal(result.stopReason, 'unconfirmed')
+})
+
+test('thread overview never clicks, then only the requested root can expand', async () => {
+  const f = fixture(thread)
+  const block = f.document.querySelector('.parent-comment')
+  const clone = block.cloneNode(true)
+  clone.querySelector('.comment-item').id = 'comment-other'
+  block.parentNode.appendChild(clone)
+  clone.querySelector('button').getBoundingClientRect = () => ({ width: 30 })
+  let wrong = 0
+  block.querySelector('button').onclick = () => wrong++
+  const more = clone.querySelector('button')
+  more.onclick = () => {
+    more.insertAdjacentHTML(
+      'beforebegin',
+      '<div class="comment-item-sub" id="comment-child"><span class="author-tag">作者</span><span class="content">reply text</span></div>',
+    )
+    more.remove()
+  }
+  const overview = await comments(f, { threads: true, limit: 10 })
+  assert.equal(overview.results[1].remainingReplies, 1)
+  assert.equal(overview.results[1].canExpand, true)
+  assert.equal(overview.expansions, 0)
+  const picked = await comments(f, { 'expand-thread': 'other', limit: 10 })
+  assert.equal(picked.expansions, 1)
+  assert.equal(picked.results[1].parent_id, 'other')
+  assert.equal(picked.results[1].is_author, true)
+  assert.equal(picked.partial, true)
+  assert.equal(wrong, 0)
+  const missing = await comments(f, { 'expand-thread': 'gone', limit: 10 })
+  assert.equal(missing.stopReason, 'thread_not_found')
+  assert.equal(missing.results.length, 0)
+  assert.equal(wrong, 0)
+  const s = {
+    collection: {},
+    links: {},
+    aliases: {},
+    cache: {
+      [id]: {
+        note: { id },
+        threads: {
+          '[10,false,true,""]': overview,
+          '[10,false,false,"other"]': picked,
+        },
+      },
+    },
+  }
+  remember(s, { id, url }, 'q')
+  const run = (opts) =>
+    execute({}, s, { mode: 'comments', inputs: ['1'], opts: { limit: 10, ...opts } }, { cache_hits: 0 })
+  await run({ threads: true })
+  const incremental = await run({ 'expand-thread': 'other', new: true })
+  assert.deepEqual(
+    Array.from(incremental.results, (x) => x.id),
+    ['child'],
+  )
+  assert.equal(incremental.loaded, 2)
+  assert.equal(incremental.returned, 1)
+  assert.equal((await run({ 'expand-thread': 'other', new: true })).returned, 0)
+  assert.deepEqual(
+    (await run({ match: 'reply' })).results.map((x) => x.id),
+    ['other', 'child'],
+  )
+})
+
+test('source panel preserves available text beyond presentation length', () => {
+  const text = '文'.repeat(730)
+  const f = fixture(
+    '<div class="xhs-sq-source-panel"><div class="xhs-sq-source-card"><div class="xhs-sq-source-card__content">' +
+      text +
+      '</div></div></div>',
+  )
+  assert.equal(f.evaluate(panelCards)[0].quote, text)
 })

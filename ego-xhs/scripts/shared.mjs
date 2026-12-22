@@ -81,6 +81,12 @@ export async function navigate(ctx, p, url) {
   ctx.stats.navigation_ms += Date.now() - t
   await check(p)
 }
+export function mergeRanks(a = [], b = []) {
+  const ranks = new Map()
+  for (const r of [...a, ...b]) ranks.set(JSON.stringify([r.query, r.filters]), r)
+  return [...ranks.values()]
+}
+
 export function mergeRows(rows) {
   const seen = new Map()
   for (const row of rows) {
@@ -91,6 +97,7 @@ export function mergeRows(rows) {
       !prev || (!prev.url.includes('xsec_token=') && row.url.includes('xsec_token=')) ? row : prev
     seen.set(id, {
       ...best,
+      ...(row.ranks || prev?.ranks ? { ranks: mergeRanks(prev?.ranks, row.ranks) } : {}),
       id,
       queries: [...new Set([...(prev?.queries || []), ...(row.queries || [])])],
     })

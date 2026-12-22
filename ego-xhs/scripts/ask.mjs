@@ -71,7 +71,10 @@ export function panelCards() {
       title: val('title') || data.title || '',
       author: val('name') || data.siteName || s.user?.nickName || '',
       link: data.textLink || val('url'),
-      quote: (val('content') || data.paragraphText || '').slice(0, 180),
+      quote:
+        [val('content'), data.paragraphText]
+          .filter((x) => typeof x === 'string')
+          .sort((a, b) => b.length - a.length)[0] || '',
     }
   })
 }
@@ -145,9 +148,13 @@ export async function ask(ctx, query) {
       const cards = await p.evaluate(panelCards)
       for (const card of cards) {
         const x = cleanSource(card)
-        const key = x.type + ':' + (x.key || x.url || x.title + x.quote)
-        delete x.key
-        if (!all.has(key)) all.set(key, x)
+        const key = JSON.stringify([
+          x.type,
+          x.key || x.url || x.title,
+          ...(x.type === 'comment' ? [x.author, x.quote] : []),
+        ])
+        const previous = all.get(key)
+        if (!previous || x.quote.length > previous.quote.length) all.set(key, x)
       }
       if (all.size >= goal || !cards.length) break
       await p.evaluate(() => {
@@ -167,7 +174,6 @@ export async function ask(ctx, query) {
     }
   }
   const sources = [...all.values()].slice(0, ctx.opts.limit)
-  for (const s of sources) if (s.id) ctx.remember(s, '点点/' + s.type)
   return {
     ...result,
     sources,

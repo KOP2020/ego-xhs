@@ -1,0 +1,140 @@
+import { inputsFor } from './catalog.mjs'
+import { read } from './read.mjs'
+import { skim, fetchPage } from './skim.mjs'
+import { noteId } from './shared.mjs'
+
+// Each worker owns one detail tab. Stop assigning work on the first fatal error,
+// drain in-flight calls before handing off, and keep output in request order.
+export async function orderedPool(items, width, operation) {
+  const results = []
+  let next = 0,
+    failure
+  const check = () => {
+    if (failure) throw failure
+  }
+  const worker = async (index) => {
+    while (!failure && next < items.length) {
+      const i = next++
+      try {
+        results[i] = await operation(items[i], index, i, check)
+      } catch (e) {
+        if (!failure || e.blocked) failure = e
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, (_, i) => worker(i)))
+  check()
+  return results
+}
+
+function deltaComments(state, id, data, opts) {
+  const seen = (state.sent.comments[id] ??= {})
+  const results = data.results.filter((c) => {
+    if (!c.id) return true
+    const sent = Object.hasOwn(seen, c.id)
+    if (!sent) Object.defineProperty(seen, c.id, { value: true, enumerable: true })
+    return !opts.new || !sent
+  })
+  return opts.new ? { ...data, results, returned: results.length } : data
+}
+
+function project(state, row, mode, opts) {
+  if (row.error) return row
+  const id = row.id || state.refs[row.ref - 1]
+  const ref = state.collection[id]?.ref
+  if (mode === 'comments') return { ...deltaComments(state, id, row, opts), ref }
+  if (row.discussion) row = { ...row, discussion: deltaComments(state, id, row.discussion, opts) }
+  const sent = (state.sent.notes[id] ??= {})
+  const part = mode === 'skim' && row.truncated ? JSON.stringify([row.start, opts.chars]) : 'full'
+  const skip = opts.new && (sent.full || sent[part])
+  sent[part] = true
+  if (skip) {
+    if (mode === 'read' && !sent.detail) {
+      sent.detail = true
+      const { desc, ...metadata } = row
+      return { ...metadata, ref, bodyOmitted: true }
+    }
+    return row.discussion ? { ref, id, discussion: row.discussion } : null
+  }
+  if (mode === 'read' || mode === 'note') sent.detail = true
+  return ref ? { ...row, ref } : row
+}
+
+export async function batch(ctx, inputs, mode) {
+  const { state, opts, stats, task } = ctx
+  const items = inputsFor(state, inputs)
+  const jobs = Math.min(items.length, opts.jobs ?? 1)
+  stats.jobs = jobs
+  let fetchTab
+  if (
+    mode === 'skim' &&
+    opts.transport !== 'page' &&
+    items.some((x) => {
+      const id = noteId(state.links[x] || x)
+      return id && (opts.refresh || !state.cache[id])
+    })
+  )
+    fetchTab = await fetchPage(task, state)
+
+  const extra = new Map()
+  const op = async (input, index, i, guard) => {
+    const role = index ? 'detail' + index : 'detail'
+    const worker = {
+      ...ctx,
+      detailRole: role,
+      fetchPage: fetchTab,
+      async page(name) {
+        guard()
+        const p = await ctx.page(name, guard)
+        if (index) extra.set(name, p)
+        guard()
+        return new Proxy(p, {
+          get(obj, key) {
+            const fn = obj[key]
+            if (typeof fn !== 'function') return fn
+            return (...args) => {
+              guard()
+              return fn.apply(obj, args)
+            }
+          },
+        })
+      },
+    }
+    try {
+      return mode === 'skim' ? await skim(worker, input) : await read(worker, input, mode)
+    } catch (e) {
+      if (e.blocked || items.length === 1 || !/^(落地页|正文未|所选配图|页面等待超时)/.test(e.message))
+        throw e
+      return { error: e.message, inputIndex: i }
+    }
+  }
+  let rows
+  try {
+    rows = await orderedPool(items, jobs, op)
+  } catch (e) {
+    if (!e.blocked && !/user_control|EGO_TASK/.test(e.message)) await closeExtras()
+    throw e
+  }
+  async function closeExtras() {
+    for (const [name, p] of extra) {
+      await p.close()
+      delete state.tabs[name]
+    }
+  }
+  await closeExtras()
+  const seen = new Set()
+  const results = []
+  for (const row of rows) {
+    const key = row.id || state.refs[row.ref - 1]
+    if (key && seen.has(key)) continue
+    if (key) seen.add(key)
+    const result = project(state, row, mode, opts)
+    if (result) results.push(result)
+  }
+  if (mode === 'skim') {
+    stats.texts = rows.filter((r) => r.text).length
+    stats.truncated = rows.filter((r) => r.truncated).length
+  }
+  if (mode !== 'skim' && inputs.length === 1 && results.length === 1) return results[0]
+  return { results }
+}

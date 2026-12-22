@@ -266,11 +266,13 @@ function extractSearchRows(webHost) {
       )?.textContent,
     )
     const likes = /^(?:赞|like|likes)$/i.test(rawLikes) ? '0' : rawLikes
+    const snippet = cleanText(el.querySelector('.note-desc, .description, .footer .desc')?.textContent)
     const collects = cleanText(
       el.querySelector('[id="note-page-collect-board-guide"] .count, .collect-count')?.textContent,
     )
     results.push({
       title,
+      ...(snippet && snippet !== title ? { snippet } : {}),
       date: cleanText(el.querySelector('.name-time-wrapper .time, .footer .date')?.textContent),
       author,
       ...(named

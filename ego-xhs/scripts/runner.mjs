@@ -1,21 +1,10 @@
 import { ask } from './ask.mjs'
 import { search } from './search.mjs'
-import { read } from './read.mjs'
 import { target, mergeRows } from './shared.mjs'
-
-export function remember(state, row, from) {
-  const { id, url, title, author, type } = row
-  if (!id || !url) return
-  const old = state.collection[id]
-  if (!state.links[id] || !state.links[id].includes('xsec_token=') || url.includes('xsec_token='))
-    state.links[id] = url
-  state.collection[id] = {
-    id,
-    title: old?.title || title,
-    author: old?.author || (type === 'comment' ? '' : author),
-    via: [...new Set([...(old?.via || []), from])],
-  }
-}
+import { catalog, remember, addSources, preview, cards, resolveInput } from './catalog.mjs'
+import { batch } from './batch.mjs'
+import { findComments } from './comments.mjs'
+export { remember }
 
 // Timings cover the browser calls only. The host measures total process time.
 function instrument(p, stats) {
@@ -38,24 +27,48 @@ function instrument(p, stats) {
 }
 export async function execute(task, state, request, stats) {
   const { mode, inputs, opts } = request
-  state.collection ??= {}
-  if (mode === 'list')
-    return { results: Object.values(state.collection).map((r) => ({ ...r, url: state.links[r.id] })) }
+  catalog(state)
+  state.sent ??= { cards: {}, notes: {}, comments: {} }
+  if (mode === 'list') {
+    const ids = inputs.length ? inputs.map((x) => resolveInput(state, x)) : state.refs
+    return {
+      results: cards(
+        state,
+        ids.map((id) => ({ ...state.collection[id], url: state.links[id] })),
+        opts,
+      ),
+    }
+  }
+  if (mode === 'preview') return preview(state, inputs, opts)
+  if (mode === 'comments' && opts.match) {
+    const id = resolveInput(state, inputs[0])
+    return { ref: state.collection[id]?.ref, ...findComments(state.cache[id], opts.match) }
+  }
+  // Allocate tabs serially even when navigation is parallel.
+  let allocation = Promise.resolve()
   const ctx = {
+    task,
     state,
     opts,
     stats,
     remember(row, from) {
       remember(state, row, from)
     },
-    async page(role) {
+    page(role, guard) {
+      allocation = allocation.then(() => ctx.allocate(role, guard))
+      return allocation
+    },
+    async allocate(role, guard) {
+      guard?.()
       const tabs = await task.tabs()
+      guard?.()
       const old = tabs.find((x) => x.label === state.tabs[role])
       if (old && old.openedBy !== 'unknown') return instrument(task.page(old.label), stats)
       const first = tabs.find(
         (x) =>
           x.label === 'p1' && x.openedBy !== 'unknown' && !Object.values(state.tabs).includes(x.label),
       )
+      if (!first && tabs.length >= 5) throw Error('当前任务空间已达到标签页上限')
       const p = first ? task.page(first.label) : await task.newPage()
       state.tabs[role] = p.label
       return instrument(p, stats)
@@ -66,36 +79,36 @@ export async function execute(task, state, request, stats) {
   }
   if (mode === 'ask') {
     const key = JSON.stringify([inputs[0], !!opts.sources, opts.limit])
-    if (!opts.refresh && state.ask?.key === key) {
-      stats.cache_hits++
-      return state.ask.result
+    state.asks ??= {}
+    let result = state.asks[key]
+    if (!opts.refresh && result) stats.cache_hits++
+    else {
+      result = await ask(ctx, inputs[0])
+      addSources(state, result)
+      state.asks[key] = result
     }
-    const result = await ask(ctx, inputs[0])
-    state.ask = { key, result }
-    return result
-  }
-  if (mode === 'user') return search(ctx, target(inputs[0], true), mode)
-  if (mode === 'search' || mode === 'suggest') {
-    const rows = []
-    for (const q of inputs) rows.push(...(await search(ctx, q, mode)).results)
+    if (!opts.brief || !result.sources) return result
     return {
-      input: inputs.length === 1 ? inputs[0] : inputs,
-      results: mode === 'search' ? mergeRows(rows) : rows,
+      ...result,
+      sources: result.sources.map(({ source, ref, type, title }) => ({ source, ref, type, title })),
     }
   }
-  const results = []
-  const seen = new Set()
-  for (const input of inputs) {
-    let result
-    try {
-      result = await read(ctx, input, mode)
-    } catch (e) {
-      if (e.blocked || inputs.length === 1 || !/^(落地页|正文未|所选配图)/.test(e.message)) throw e
-      results.push({ error: e.message, inputIndex: inputs.indexOf(input) })
-      continue
+  if (mode === 'suggest') return search(ctx, inputs[0], mode)
+  if (mode === 'search' || mode === 'user') {
+    const rows = []
+    let profile
+    for (const q of inputs) {
+      const found = await search(ctx, mode === 'user' ? target(q, true) : q, mode)
+      rows.push(...found.results)
+      profile = found.profile
     }
-    if (!seen.has(result.id)) results.push(result)
-    seen.add(result.id)
+    const merged = mergeRows(rows)
+    const fresh = merged.filter((row) => !state.sent.cards[row.id])
+    for (const row of merged) state.sent.cards[row.id] = true
+    stats.unique = merged.length
+    stats.new = fresh.length
+    const results = cards(state, opts.new ? fresh : merged, opts)
+    return { input: inputs.length === 1 ? inputs[0] : inputs, profile, results }
   }
-  return inputs.length === 1 ? results[0] : { results }
+  return batch(ctx, inputs, mode)
 }

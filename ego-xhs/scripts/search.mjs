@@ -52,15 +52,28 @@ export async function search(ctx, input, mode) {
   const previous = state.search
   const same = previous?.key === key && !opts.refresh
   if (opts.more && !same) throw Error('增量加载需要同一会话中最近一次相同的搜索和筛选条件')
-  if (same && !opts.more && (suggest || previous.rows.length >= opts.limit)) {
+  const offset = opts.more ? previous.sent : 0
+  function deliver(saved) {
+    if (suggest) return { input, results: saved.suggestions }
+    const active = Object.fromEntries(
+      ['sort', 'note-type', 'publish-time'].filter((k) => opts[k]).map((k) => [k, opts[k]]),
+    )
+    const results = saved.rows.slice(offset, offset + opts.limit).map((row, i) => {
+      const rank = {
+        query: input,
+        rank: offset + i + 1,
+        ...(Object.keys(active).length ? { filters: active } : {}),
+      }
+      const ranked = user ? row : { ...row, ranks: [rank] }
+      ctx.remember(ranked, user ? '作者主页' : input)
+      return ranked
+    })
+    saved.sent = Math.max(saved.sent, offset + results.length)
+    return { input, profile: saved.profile, results }
+  }
+  if (same && (suggest || previous.rows.length >= offset + opts.limit)) {
     ctx.stats.cache_hits++
-    if (!suggest) {
-      previous.sent = Math.max(previous.sent, Math.min(previous.rows.length, opts.limit))
-      for (const r of previous.rows.slice(0, opts.limit)) ctx.remember(r, user ? '作者主页' : input)
-    }
-    return suggest
-      ? { input, results: previous.suggestions }
-      : { input, profile: previous.profile, results: previous.rows.slice(0, opts.limit) }
+    return deliver(previous)
   }
   const p = await ctx.page('search')
   await checkExisting(p)
@@ -89,7 +102,6 @@ export async function search(ctx, input, mode) {
   }
   const prior = same ? previous.rows : []
   let rows = prior
-  const offset = opts.more ? previous.sent : 0
   for (let n = 0; n < 6; n++) {
     await check(p)
     const batch = await p.evaluate(buildSearchExtractJs(host))
@@ -131,16 +143,8 @@ export async function search(ctx, input, mode) {
   const profile = user
     ? await p.evaluate(() => document.querySelector('.user-info,.user-desc')?.innerText)
     : undefined
-  const results = rows.slice(offset, offset + opts.limit)
-  state.search = {
-    key,
-    rows,
-    suggestions,
-    profile,
-    sent: Math.max(same ? previous.sent : 0, suggest ? 0 : offset + results.length),
-  }
-  for (const r of results) ctx.remember(r, user ? '作者主页' : input)
-  return suggest ? { input, results: suggestions } : { input, profile, results }
+  state.search = { key, rows, suggestions, profile, sent: same ? previous.sent : 0 }
+  return deliver(state.search)
 }
 async function checkExisting(p) {
   if ((await p.url()).startsWith('https:')) await check(p)

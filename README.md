@@ -4,7 +4,7 @@
 
 [下载 Skill](https://github.com/KOP2020/ego-xhs/releases/latest/download/ego-xhs.zip) · [命令说明](ego-xhs/references/commands.md) · [查看 Skill](ego-xhs/SKILL.md)
 
-> 用 $ego-xhs 在小红书搜一下 OpenCLI。找几篇实际使用记录，看看评论区有没有人补充限制或提出不同意见。附上原帖链接，标明哪些评论没读完。
+在同一个任务空间中，搜索结果和点点来源按笔记 ID 合并。可直接用短编号批量泛读、查缓存片段、查看原始排名或展开指定评论楼层。完整详情、图片和评论按需加载。
 
 ## 安装
 
@@ -22,27 +22,21 @@
 
 ## 在终端使用
 
-以下示例从仓库根目录运行。手动安装的用户也可以把脚本路径改为 `"$HOME/.agents/skills/ego-xhs/scripts/xhs.mjs"`。
+在仓库根目录运行 `node ego-xhs/scripts/xhs.mjs --help`。安装后也可以把脚本路径换成 `"$HOME/.agents/skills/ego-xhs/scripts/xhs.mjs"`。
 
-```bash
-node ego-xhs/scripts/xhs.mjs --help
-node ego-xhs/scripts/xhs.mjs search "OpenCLI" --sort latest --limit 5
-node ego-xhs/scripts/xhs.mjs suggest "OpenCLI"
-node ego-xhs/scripts/xhs.mjs ask "OpenCLI 有哪些实际使用记录？请列出来源。" --sources
-```
+| 操作 | 命令参数 |
+|---|---|
+| 建立会话 | `start [NAME]` |
+| 搜索 | `search TERM [TERM...] --brief --session UUID` |
+| 查看已收集的排名 | `list --brief --ranks --session UUID` |
+| 查看本地片段 | `preview REF [REF...] --session UUID` |
+| 批量泛读 | `skim REF [REF...] --session UUID` |
+| 阅读原帖 | `read REF --compact --session UUID` |
+| 查看楼层 | `comments REF --threads --session UUID` |
+| 读取指定楼层的新增内容 | `comments REF --expand-thread COMMENT_ID --new --session UUID` |
+| 结束会话 | `finish --session UUID` |
 
-从搜索结果中复制完整的 `url`，即可用 `read` 同时读取正文和评论。多次调用时可以复用同一个浏览器任务空间。下面的例子使用 Bash，依次搜索两个关键词、选择一篇笔记、读取楼中楼，最后关闭空间。
-
-```bash
-xhs() { node ego-xhs/scripts/xhs.mjs "$@"; }
-sid=$(xhs start "浏览器调研" | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).session')
-xhs search "Tabbit" "Ego Lite" --limit 5 --compact --session "$sid"
-xhs list --compact --session "$sid"
-# 把列表中要阅读的笔记 id 粘贴到提示符后
-read -r -p "笔记 id > " id
-xhs read "$id" --with-replies --limit 10 --session "$sid"
-xhs finish --session "$sid"
-```
+UUID 取自 start 返回的 session，REF 是笔记的 ref，COMMENT_ID 是一级评论的 id。一次性命令可直接使用完整笔记链接。具体选项见[命令说明](ego-xhs/references/commands.md)。
 
 遇到登录或验证提示时，先停下并在 ego lite 中处理，完成后用 `resume --session "$sid"` 接回任务。遇到访问限制时停止请求。
 
@@ -65,7 +59,7 @@ xhs finish --session "$sid"
 
 ## 开发与许可
 
-在仓库根目录执行离线测试。测试使用合成页面，不需要小红书账号。
+在仓库根目录执行离线测试。测试使用合成页面，不需要小红书账号。真实页面的取数耗时和完整性见[读取基线与复测方法](tests/benchmarks.md)。
 
 ```bash
 npm ci --prefix tests --ignore-scripts
