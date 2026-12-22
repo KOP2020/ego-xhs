@@ -49,9 +49,12 @@ export async function search(ctx, input, mode) {
     suggest = mode === 'suggest'
   const filters = resolveSearchFilters(opts)
   const key = JSON.stringify([user, input, filters])
-  const previous = state.search
-  const same = previous?.key === key && !opts.refresh
-  if (opts.more && !same) throw Error('增量加载需要同一会话中最近一次相同的搜索和筛选条件')
+  // Keep a cursor per query, independently of which results page is open.
+  const history = (state.searches ??= {})
+  const active = state.search?.key === key
+  const previous = active ? state.search : history[key]
+  const same = !!previous && !opts.refresh
+  if (opts.more && !same) throw Error('增量加载需要同一会话中已执行过相同的搜索和筛选条件')
   const offset = opts.more ? previous.sent : 0
   function deliver(saved) {
     if (suggest) return { input, results: saved.suggestions }
@@ -66,7 +69,8 @@ export async function search(ctx, input, mode) {
       }
       const ranked = user ? row : { ...row, ranks: [rank] }
       ctx.remember(ranked, user ? '作者主页' : input)
-      return ranked
+      const { cover, ...card } = ranked
+      return card
     })
     saved.sent = Math.max(saved.sent, offset + results.length)
     return { input, profile: saved.profile, results }
@@ -77,11 +81,12 @@ export async function search(ctx, input, mode) {
   }
   const p = await ctx.page('search')
   await checkExisting(p)
-  if (same && user && new URL(await p.url()).pathname !== new URL(input).pathname)
+  if (same && active && user && new URL(await p.url()).pathname !== new URL(input).pathname)
     throw Error('作者主页已改变')
-  if (same && !user && !matchesSearch(new URL(await p.url()), host, input))
+  if (same && active && !user && !matchesSearch(new URL(await p.url()), host, input))
     throw Error('搜索页已改变，请用 --refresh 重搜')
-  if (!same) {
+  if (!same || !active) {
+    if (state.search) history[state.search.key] = state.search
     state.search = null
     if (user) {
       await navigate(ctx, p, input)
@@ -105,7 +110,14 @@ export async function search(ctx, input, mode) {
   for (let n = 0; n < 6; n++) {
     await check(p)
     const batch = await p.evaluate(buildSearchExtractJs(host))
-    rows = mergeRows([...rows, ...batch.map((r) => ({ ...r, queries: user ? [] : [input] }))])
+    rows = mergeRows([
+      ...rows,
+      ...batch.map((r) => ({
+        ...r,
+        retrieved_at: new Date().toISOString(),
+        queries: user ? [] : [input],
+      })),
+    ])
     if (suggest || rows.length >= offset + opts.limit || n === 5) break
     const before = await p.evaluate(
       () =>
@@ -143,6 +155,7 @@ export async function search(ctx, input, mode) {
   const profile = user
     ? await p.evaluate(() => document.querySelector('.user-info,.user-desc')?.innerText)
     : undefined
+  delete history[key]
   state.search = { key, rows, suggestions, profile, sent: same ? previous.sent : 0 }
   return deliver(state.search)
 }

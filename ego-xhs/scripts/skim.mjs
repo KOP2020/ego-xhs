@@ -1,3 +1,4 @@
+import { pictures, metadata } from './extract.mjs'
 import { access, noteId, check, home, target } from './shared.mjs'
 import { read, cacheEntry } from './read.mjs'
 import { passage } from './catalog.mjs'
@@ -51,6 +52,9 @@ export function htmlNote(response, id) {
   if (item?.noteId !== id || typeof item.desc !== 'string' || !item.desc.trim()) return
   return {
     id,
+    ...metadata(item),
+    retrieved_at: new Date().toISOString(),
+    pictures: pictures(item),
     title: typeof item.title === 'string' ? item.title : '',
     desc: item.desc.replace(/\[话题\]#/g, '').trim(),
     author: item.user?.nickname,
@@ -75,7 +79,7 @@ export async function skim(ctx, input) {
   const url = target(state.links[input] || state.aliases[input] || input)
   const id = noteId(url)
   let note, via
-  if (!opts.refresh) note = state.cache[id]?.note || state.cache[id]?.skim
+  if (!opts.refresh) note = state.cache[id]?.note || state.cache[id]?.skim || state.archive?.[id]
   if (note) {
     stats.cache_hits++
     via = 'cache'
@@ -94,7 +98,8 @@ export async function skim(ctx, input) {
     note = htmlNote(response, id)
     if (note) {
       ctx.remember({ ...note, url }, '原帖')
-      cacheEntry(state, id, { skim: note, threads: {} })
+      const { pictures, ...body } = note
+      cacheEntry(state, id, { skim: body, threads: {} })
       via = 'html'
     } else {
       stats.html_misses = (stats.html_misses || 0) + 1
@@ -111,6 +116,8 @@ export async function skim(ctx, input) {
     via,
     title: note.title,
     date: note.date || date,
+    published_at: note.published_at,
+    updated_at: note.updated_at,
     ...(!opts.session ? { pageUrl: note.pageUrl } : {}),
     ...passage(note.desc || '', opts),
     mediaCount: note.mediaCount ?? note.media?.length,

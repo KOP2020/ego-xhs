@@ -1,10 +1,10 @@
 # ego-xhs
 
-让 Codex 通过本机 [ego lite](https://lite.ego.app/) 搜索小红书，打开原帖、看配图、读评论和楼中楼，也能用点点找线索。所有命令输出 JSON，可独立作为 CLI 使用。
+让 Codex 通过本机 [ego lite](https://lite.ego.app/) 搜索小红书，打开原帖、看配图、读评论和楼中楼，也能用点点找线索。可独立作为 CLI 使用，默认输出 JSON，会话数据也支持 JSONL。
 
 [下载 Skill](https://github.com/KOP2020/ego-xhs/releases/latest/download/ego-xhs.zip) · [命令说明](ego-xhs/references/commands.md) · [查看 Skill](ego-xhs/SKILL.md)
 
-在同一个任务空间中，搜索结果和点点来源按笔记 ID 合并。可直接用短编号批量泛读、查缓存片段、查看原始排名或展开指定评论楼层。完整详情、图片和评论按需加载。
+在同一个任务空间中，搜索结果和点点来源按笔记 ID 合并。可直接用短编号批量泛读、查缓存片段、查看原始排名或展开指定评论楼层。文字检索只记录网页已有的图片信息。需要看图时可以生成带编号的总览，再选图放大或裁剪。图片由当前 Agent 阅读。
 
 ## 安装
 
@@ -32,19 +32,31 @@
 | 查看本地片段 | `preview REF [REF...] --session UUID` |
 | 批量泛读 | `skim REF [REF...] --session UUID` |
 | 阅读原帖 | `read REF --compact --session UUID` |
-| 查看楼层 | `comments REF --threads --session UUID` |
-| 读取指定楼层的新增内容 | `comments REF --expand-thread COMMENT_ID --new --session UUID` |
+| 查看封面或配图总览 | `covers REF [...] --session UUID` 或 `gallery REF [...] --session UUID` |
+| 选图和缩放 | `images REF.INDEX [...] --size N --session UUID` |
+| 局部裁剪 | `crop REF.INDEX --region X,Y,W,H --session UUID` |
+| 批量浏览主楼与已显示的回复 | `comments REF [...] --brief --session UUID` |
+| 只看主楼 | `comments REF [...] --threads --brief --session UUID` |
+| 继续浏览更多主楼 | `comments REF [...] --more --brief --session UUID` |
+| 查已获取的讨论 | `comments --match TEXT --session UUID` |
+| 读取指定楼层的新增内容 | `comments REF --expand-thread THREAD --new --session UUID` |
+| 读取会话数据 | `corpus --format jsonl --session UUID` |
+| 查看本次任务的用量 | `stats --session UUID` |
 | 结束会话 | `finish --session UUID` |
 
-UUID 取自 start 返回的 session，REF 是笔记的 ref，COMMENT_ID 是一级评论的 id。一次性命令可直接使用完整笔记链接。具体选项见[命令说明](ego-xhs/references/commands.md)。
+UUID 取自 start 返回的 session，REF 是笔记的 ref，INDEX 是从 1 开始的配图序号，THREAD 是评论简版返回的楼层编号，也可以用主楼原始 ID。一次性命令可直接使用完整笔记链接。具体选项见[命令说明](ego-xhs/references/commands.md)。
 
 遇到登录或验证提示时，先停下并在 ego lite 中处理，完成后用 `resume --session "$sid"` 接回任务。遇到访问限制时停止请求。
+
+## 本地分析
+
+`corpus` 可以直接接入自己的脚本。按笔记 ID 合并多次命中，分开输出原帖、评论、图片索引和点点摘录。即使泛读时只返回一段文字，仍可取得已经缓存的正文。它不启动浏览器，也不改变增量输出的记录。导出数据保留作者和原文，请按需使用并妥善保管。
 
 ## 如何判断信息是否完整
 
 | 内容 | 建议检查的字段 |
 | --- | --- |
-| 评论与子回复 | `discussion.loaded` 是实际读取条数，`commentTotal` 是页面显示总数。查看 `partial` 和 `stopReason` 判断是否仍有缺口。 |
+| 评论与子回复 | `discussion.loaded` 是实际读取条数，`commentTotal` 是页面显示总数。查看 `partial` 和 `stopReason` 判断是否仍有缺口。`hasMore` 只描述主楼能否续读。 |
 | 点点来源 | `advertised` 是回答声称参考的数量，`panel_total` 是来源面板列出的数量，`source_count` 是实际提取数量。点开原帖后再引用。 |
 | 图片和视频 | `--images 1,2` 将指定图片保存到临时目录。视频只提取可用的链接、时长、封面等信息，不自动转写。 |
 | 多次检索 | `list` 按笔记 ID 去重，`via` 保留发现途径。需要更新缓存时使用 `--refresh`。 |
@@ -54,7 +66,7 @@ UUID 取自 start 返回的 session，REF 是笔记的 ref，COMMENT_ID 是一�
 - 使用当前浏览器的登录状态。分开的任务空间仍可能使用同一小红书账号。脚本不提供发帖、点赞、关注或发表评论的命令。
 - `ask` 会把问题提交给小红书点点，可能留在账号历史中。不要提交隐私信息。
 - 完整输出可能包含带访问参数的链接。公开引用时用 `pageUrl`，分享日志前请移除令牌、用户信息和本机路径。
-- 正常执行 `finish` 后会清除该会话在 `~/.cache/ego-xhs/` 中的缓存。单次命令默认自动结束。下载的图片需另行清理。
+- 正常执行 `finish` 后会清除该会话在 `~/.cache/ego-xhs/` 中的缓存。单次命令默认自动结束。会话内生成的图片随会话删除。一次性命令下载到系统临时目录的文件需另行清理。
 - 已在 macOS 上测试。网页结构或账号权限变化可能影响结果。请遵守平台规则，避免高频采集。
 
 ## 开发与许可

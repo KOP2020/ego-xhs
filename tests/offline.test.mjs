@@ -248,3 +248,70 @@ test('source panel preserves available text beyond presentation length', () => {
   )
   assert.equal(f.evaluate(panelCards)[0].quote, text)
 })
+
+test('filter can open with only an SVG trigger and verifies the selected option', async () => {
+  const f = fixture(
+    '<div class="filter ai-chat-filter"><svg class="filter-icon"></svg><div class="filter-panel" hidden><div class="filters"><span>排序依据</span><div class="tag-container"><div class="tags active">最新</div></div></div></div></div>',
+  )
+  const svg = f.document.querySelector('svg')
+  svg.click = undefined
+  let clicks = 0
+  svg.parentNode.addEventListener('click', () => {
+    f.document.querySelector('.filter-panel').removeAttribute('hidden')
+    clicks++
+  })
+  const location = new URL(home + '/search_result?keyword=test')
+  const js = buildApplySearchFiltersJs(
+    resolveSearchFilters({ sort: 'latest' }).slice(0, 1),
+    location.host,
+    'test',
+  )
+  const result = await vm.runInNewContext(js, {
+    document: f.document,
+    window: { location },
+    URL,
+    URLSearchParams,
+    getComputedStyle: () => ({ opacity: '1', visibility: 'visible', display: 'block' }),
+    MouseEvent: f.document.defaultView.Event,
+    setTimeout: (fn) => fn(),
+  })
+  assert.equal(result.status, 'ok')
+  assert.equal(clicks, 1)
+})
+
+test('overview collects only rendered replies and joins exact timestamps by ID', async () => {
+  const f = fixture('<div id="app"></div>' + thread)
+  f.document
+    .querySelector('.show-more')
+    .insertAdjacentHTML(
+      'beforebegin',
+      '<div class="comment-item-sub" id="comment-child"><span class="content">body</span></div>',
+    )
+  const time = 1700000000000
+  const list = [
+    {
+      id: 'parent',
+      createTime: time,
+      subComments: [
+        { id: 'unrendered', createTime: time },
+        {
+          id: 'child',
+          createTime: time + 2000,
+          targetComment: { id: 'parent' },
+          userInfo: { userId: id },
+        },
+      ],
+    },
+  ]
+  const live = { noteDetailMap: { [id]: { note: { noteId: id }, comments: { list } } } }
+  f.document.querySelector('#app').__vue_app__ = {
+    config: { globalProperties: { $pinia: { _s: new Map([['note', live]]) } } },
+  }
+  const result = await comments(f, { threads: true, limit: 10 })
+  assert.equal(result.results.length, 1)
+  assert.equal(result.expansions, 0)
+  assert.equal(result.visible.length, 1)
+  assert.equal(result.visible[0].commented_at, new Date(time + 2000).toISOString())
+  assert.equal(result.visible[0].reply_to_id, 'parent')
+  assert.equal(result.visible[0].author_id, id)
+})

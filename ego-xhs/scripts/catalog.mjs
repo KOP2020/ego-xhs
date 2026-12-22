@@ -15,10 +15,16 @@ export function remember(state, row, from) {
   if (!id || !url) return
   if (!state.refs) catalog(state)
   const old = state.collection[id]
+  const assets = ((state.assets ??= {})[id] ??= {})
+  if (row.cover && !row.pageUrl) assets.cover = row.cover
+  if (row.pictures) assets.pictures = row.pictures
+  const authorId = row.author_id || row.author_url?.match(/\/user\/profile\/([a-f0-9]{24})/i)?.[1]
   if (!state.links[id] || !state.links[id].includes('xsec_token=') || url.includes('xsec_token='))
     state.links[id] = url
   const entry = (state.collection[id] = {
     ...old,
+    retrieved_at: old?.retrieved_at || row.retrieved_at || new Date().toISOString(),
+    author_id: authorId || old?.author_id,
     id,
     ref: old?.ref ?? state.refs.push(id),
     title: old?.title || (type === 'comment' ? '' : title),
@@ -47,7 +53,7 @@ export function addSources(state, result) {
     if (match) s.source = match.source
     else {
       s.source = 's' + (state.sources.length + 1)
-      state.sources.push({ ...s, query: result.query })
+      state.sources.push({ ...s, query: result.query, retrieved_at: new Date().toISOString() })
     }
   }
 }
@@ -112,7 +118,7 @@ export function preview(state, inputs, opts) {
     const row = state.collection[id]
     if (!row) throw Error('当前会话没有这个笔记')
     const cached = state.cache[id]
-    const body = cached?.note?.desc || cached?.skim?.desc
+    const body = cached?.note?.desc || cached?.skim?.desc || state.archive?.[id]?.desc
     const sources = state.sources.filter((s) => s.id === id && s.quote)
     const candidates = [
       { via: 'cache', text: body },

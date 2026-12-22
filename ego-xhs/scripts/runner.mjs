@@ -1,9 +1,12 @@
+import { briefComments } from './comment-pages.mjs'
+import { visual } from './visual.mjs'
 import { ask } from './ask.mjs'
 import { search } from './search.mjs'
 import { target, mergeRows } from './shared.mjs'
 import { catalog, remember, addSources, preview, cards, resolveInput } from './catalog.mjs'
 import { batch } from './batch.mjs'
 import { findComments } from './comments.mjs'
+import { corpus, sessionStats, discussionFor } from './records.mjs'
 export { remember }
 
 // Timings cover the browser calls only. The host measures total process time.
@@ -29,6 +32,8 @@ export async function execute(task, state, request, stats) {
   const { mode, inputs, opts } = request
   catalog(state)
   state.sent ??= { cards: {}, notes: {}, comments: {} }
+  if (mode === 'corpus') return corpus(state, inputs)
+  if (mode === 'stats') return sessionStats(state)
   if (mode === 'list') {
     const ids = inputs.length ? inputs.map((x) => resolveInput(state, x)) : state.refs
     return {
@@ -41,13 +46,23 @@ export async function execute(task, state, request, stats) {
   }
   if (mode === 'preview') return preview(state, inputs, opts)
   if (mode === 'comments' && opts.match) {
-    const id = resolveInput(state, inputs[0])
-    return { ref: state.collection[id]?.ref, ...findComments(state.cache[id], opts.match) }
+    const ids = inputs.length ? [...new Set(inputs.map((x) => resolveInput(state, x)))] : state.refs
+    const results = ids.map((id) => {
+      const data = {
+        ref: state.collection[id].ref,
+        ...findComments(discussionFor(state, id), opts.match),
+      }
+      return opts.brief ? briefComments(state, id, data) : data
+    })
+    return inputs.length === 1
+      ? results[0]
+      : { results: results.filter((r) => r.matched), searched: ids.length }
   }
   // Allocate tabs serially even when navigation is parallel.
   let allocation = Promise.resolve()
   const ctx = {
     task,
+    dir: request.dir,
     state,
     opts,
     stats,
@@ -77,6 +92,7 @@ export async function execute(task, state, request, stats) {
   if (mode === 'start' || mode === 'status' || mode === 'resume') {
     return { space: task.name, tabs: state.tabs, notes: Object.keys(state.cache).length }
   }
+  if (['gallery', 'covers', 'images', 'crop'].includes(mode)) return visual(ctx, inputs, mode)
   if (mode === 'ask') {
     const key = JSON.stringify([inputs[0], !!opts.sources, opts.limit])
     state.asks ??= {}

@@ -1,4 +1,4 @@
 interface:
   display_name: "小红书检索"
-  short_description: "用 ego-lite 检索小红书，批量阅读并核对原帖与讨论"
+  short_description: "用 ego-lite 检索小红书，批量阅读原帖、配图和讨论"
   default_prompt: "请用 $ego-xhs 检索小红书，结合原始资料回答并给出可核对的来源。"

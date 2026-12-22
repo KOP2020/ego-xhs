@@ -118,7 +118,9 @@ export function buildApplySearchFiltersJs(requestedFilters, webHost, query) {
               const labels = visibleMatches(trigger, ':scope > span').filter(el => /^(?:筛选|篩選|filters?)$/i.test(text(el)));
               const targets = labels.length ? labels : visibleMatches(trigger, ':scope > .filter-icon');
               if (targets.length !== 1) return { status: 'layout', detail: 'filter_trigger_target_not_found' };
-              targets[0].click();
+              const control = targets[0];
+              if (typeof control.click === 'function') control.click();
+              else control.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
               clicked = true;
             }
             await sleep(100);

@@ -1,3 +1,4 @@
+import { trackPage, briefComments } from './comment-pages.mjs'
 import { inputsFor } from './catalog.mjs'
 import { read } from './read.mjs'
 import { skim, fetchPage } from './skim.mjs'
@@ -28,6 +29,7 @@ export async function orderedPool(items, width, operation) {
 }
 
 function deltaComments(state, id, data, opts) {
+  trackPage(state, id, data, opts)
   const seen = (state.sent.comments[id] ??= {})
   const results = data.results.filter((c) => {
     if (!c.id) return true
@@ -42,7 +44,10 @@ function project(state, row, mode, opts) {
   if (row.error) return row
   const id = row.id || state.refs[row.ref - 1]
   const ref = state.collection[id]?.ref
-  if (mode === 'comments') return { ...deltaComments(state, id, row, opts), ref }
+  if (mode === 'comments') {
+    const data = { ...deltaComments(state, id, row, opts), ref }
+    return opts.brief ? briefComments(state, id, data, row.results) : data
+  }
   if (row.discussion) row = { ...row, discussion: deltaComments(state, id, row.discussion, opts) }
   const sent = (state.sent.notes[id] ??= {})
   const part = mode === 'skim' && row.truncated ? JSON.stringify([row.start, opts.chars]) : 'full'
@@ -71,7 +76,7 @@ export async function batch(ctx, inputs, mode) {
     opts.transport !== 'page' &&
     items.some((x) => {
       const id = noteId(state.links[x] || x)
-      return id && (opts.refresh || !state.cache[id])
+      return id && (opts.refresh || (!state.cache[id] && !state.archive?.[id]))
     })
   )
     fetchTab = await fetchPage(task, state)
@@ -103,7 +108,11 @@ export async function batch(ctx, inputs, mode) {
     try {
       return mode === 'skim' ? await skim(worker, input) : await read(worker, input, mode)
     } catch (e) {
-      if (e.blocked || items.length === 1 || !/^(落地页|正文未|所选配图|页面等待超时)/.test(e.message))
+      if (
+        e.blocked ||
+        items.length === 1 ||
+        !/^(落地页|正文未|所选配图|页面等待超时|请先读取这篇笔记)/.test(e.message)
+      )
         throw e
       return { error: e.message, inputIndex: i }
     }

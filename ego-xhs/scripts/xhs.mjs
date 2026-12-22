@@ -8,22 +8,32 @@ import { homedir } from 'node:os'
 import { resolveSearchFilters } from './filters.mjs'
 import { target } from './shared.mjs'
 import { compact } from './catalog.mjs'
+import { recordRun } from './records.mjs'
 import { execute } from './runner.mjs'
 
-const usage = `ego-xhs start [NAME] | list [REF...] | status | resume | finish
+const usage = `ego-xhs start [NAME] | list [REF...] | stats | status | resume | finish
 ego-xhs search TERM [TERM...] [--sort comprehensive|latest|most-liked|most-commented|most-collected]
     [--note-type all|image|video] [--publish-time anytime|day|week|half-year] [--more]
 ego-xhs suggest TERM | user PROFILE_URL | ask QUESTION [--sources]
+ego-xhs corpus [REF...] [--format json|jsonl]
+ego-xhs covers REF [...] | gallery REF [...] [--offset N] [--limit N]
+ego-xhs images REF.INDEX [...] [--size N] | crop REF.INDEX --region x,y,w,h [--size N]
 ego-xhs preview REF [...] [--focus TEXT] [--chars N]
 ego-xhs skim INPUT [...] [--transport auto|html|page] [--focus TEXT] [--chars N] [--jobs 1..3]
 ego-xhs read INPUT [...] [--jobs 1..3] [--comments|--with-replies] [--comment-limit N] [--images 1,2|all]
-ego-xhs note INPUT | comments INPUT [--threads|--expand-thread COMMENT_ID|--with-replies|--match TEXT]
-Options: --session UUID  --refresh  --compact  --limit N (1..30; ask 1..100)
+ego-xhs note INPUT | comments INPUT [...] [--brief] [--more] [--threads|--expand-thread ID_OR_THREAD|--with-replies] [--jobs 1..3]
+ego-xhs comments [REF...] --match TEXT [--brief]
+Options: --session UUID  --refresh  --compact  --limit N (1..30; ask 1..100; covers/gallery 1..12)
+Use --session for corpus, stats, covers, gallery, images, crop and local comments --match.
+Comments: --brief groups visible replies with each root. --threads restricts output to roots.
+--more skips previously browsed roots per note. --expand-thread accepts a tREF.N label or root ID.
+Image numbers start at 1. --size N sets the long side in pixels (1..4096).
 Session: --brief [--ranks] for short references, --new for incremental results.
 INPUT is a URL or, in a session, a note ID or short reference. Preview accepts source refs too.
 One-shot commands close their space. For reusable spaces pass start's UUID explicitly.
 ask sends the question to 点点 and may save it in your account.`
 const bool = [
+  'version',
   'sources',
   'more',
   'refresh',
@@ -37,6 +47,10 @@ const bool = [
   'threads',
 ]
 const strings = [
+  'format',
+  'offset',
+  'size',
+  'region',
   'sort',
   'note-type',
   'publish-time',
@@ -66,12 +80,22 @@ function parse() {
       [...bool, ...strings].map((k) => [k, { type: bool.includes(k) ? 'boolean' : 'string' }]),
     ),
   })
+  if (opts.version) {
+    console.log('0.4.0')
+    return
+  }
   if (!mode || opts.help) {
     console.log(usage)
     return
   }
   const allowed = {
     start: [],
+    stats: [],
+    corpus: ['format'],
+    covers: ['offset', 'limit'],
+    gallery: ['offset', 'limit'],
+    images: ['size'],
+    crop: ['region', 'size'],
     list: ['brief', 'ranks'],
     status: [],
     resume: [],
@@ -85,6 +109,9 @@ function parse() {
     read: ['jobs', 'new', 'comment-limit', 'comments', 'with-replies', 'limit', 'images', 'refresh'],
     note: ['images', 'refresh'],
     comments: [
+      'brief',
+      'more',
+      'jobs',
       'new',
       'match',
       'threads',
@@ -98,7 +125,22 @@ function parse() {
   if (!Object.hasOwn(allowed, mode)) throw Error(usage)
   for (const k of Object.keys(opts))
     if (![...allowed[mode], 'session', 'compact'].includes(k)) throw Error('不支持此参数 --' + k)
-  if ((opts.new || opts.brief || opts.match || mode === 'preview') && !opts.session)
+  const visual = ['covers', 'gallery', 'images', 'crop'].includes(mode)
+  if (opts.format !== undefined && !['json', 'jsonl'].includes(opts.format))
+    throw Error('format 须为 json 或 jsonl')
+  if (mode === 'corpus' && opts.compact) throw Error('corpus 的字段固定，请移除 --compact')
+  if (mode === 'crop') {
+    if (!/^\d+,\d+,[1-9]\d*,[1-9]\d*$/.test(opts.region || ''))
+      throw Error('region 须为 x,y,w,h 像素坐标')
+    opts.region = opts.region.split(',').map(Number)
+    if (!opts.region.every(Number.isSafeInteger)) throw Error('region 超出范围')
+  }
+  if (opts.offset !== undefined) {
+    if (!/^\d+$/.test(opts.offset) || !Number.isSafeInteger(Number(opts.offset)))
+      throw Error('offset 应为非负整数')
+    opts.offset = Number(opts.offset)
+  }
+  if ((opts.new || opts.brief || opts.match || mode === 'preview' || visual) && !opts.session)
     throw Error('这个操作需要 --session')
   if (opts.ranks && !opts.brief) throw Error('完整结果已带排名，--ranks 用于 --brief')
   if (opts.new && opts.refresh && mode !== 'comments')
@@ -107,7 +149,7 @@ function parse() {
     if (opts[name] !== undefined && !opts[name].trim()) throw Error('空参数 --' + name)
   if (['threads', 'with-replies', 'expand-thread', 'match'].filter((k) => opts[k]).length > 1)
     throw Error('请选择一种评论读取方式')
-  if (opts.match && (opts.refresh || opts.new || opts.limit || opts['comment-limit']))
+  if (opts.match && (opts.jobs || opts.refresh || opts.new || opts.limit || opts['comment-limit']))
     throw Error('--match 仅读本地缓存')
   if (opts['comment-limit'] && opts.limit) throw Error('请选择一个评论数量参数')
   if (opts.transport && !['auto', 'html', 'page'].includes(opts.transport))
@@ -115,6 +157,7 @@ function parse() {
   if (opts.images && opts.new) throw Error('不能在增量输出中下载图片')
   if (opts.images && Number(opts.jobs) > 1) throw Error('下载配图请用单路读取')
   for (const [name, max] of [
+    ['size', 4096],
     ['jobs', 3],
     ['chars', 20000],
     ['comment-limit', 30],
@@ -128,21 +171,41 @@ function parse() {
   opts.chars ??= mode === 'preview' ? 180 : 450
   if (opts.focus && [...opts.focus].length > opts.chars) throw Error('focus 超过片段长度')
   const inputs = [...new Set(args.map((x) => x.trim()))]
-  const lifecycle = ['list', 'status', 'finish', 'resume'].includes(mode)
+  if (opts['expand-thread'] && inputs.length !== 1) throw Error('请选择单篇笔记展开')
   if (
-    (lifecycle && (!opts.session || (mode !== 'list' && inputs.length))) ||
+    visual &&
+    !inputs.every((x) =>
+      ['covers', 'gallery'].includes(mode)
+        ? /^[1-9]\d{0,8}$/.test(x)
+        : /^[1-9]\d{0,8}\.[1-9]\d{0,3}$/.test(x),
+    )
+  )
+    throw Error('请检查笔记或配图编号')
+  const lifecycle = ['list', 'corpus', 'stats', 'status', 'finish', 'resume'].includes(mode)
+  if (
+    (lifecycle && (!opts.session || (!['list', 'corpus'].includes(mode) && inputs.length))) ||
     (mode === 'start' && (opts.session || inputs.length > 1)) ||
     (!lifecycle &&
       mode !== 'start' &&
-      (!inputs.length ||
+      ((!inputs.length && !opts.match) ||
         inputs.length >
-          (['skim', 'read', 'preview'].includes(mode) ? 30 : mode === 'search' ? 10 : 1))) ||
+          (['skim', 'read', 'preview', 'comments', 'images', 'covers', 'gallery'].includes(mode)
+            ? 30
+            : mode === 'search'
+              ? 10
+              : 1))) ||
     inputs.some((s) => !s)
   )
     throw Error(usage)
   if (mode === 'ask' && /[\r\n]/.test(inputs[0])) throw Error('点点问题请用单行文本')
-  if (opts.more && (!opts.session || opts.refresh || inputs.length !== 1))
-    throw Error('--more 需要单个查询和 --session，不能和 --refresh 合用')
+  if (opts.more && (!opts.session || opts.refresh || opts.match || opts['expand-thread']))
+    throw Error('--more 需要 --session，不能和 --refresh、--match 或 --expand-thread 合用')
+  if (opts.more && mode !== 'comments' && inputs.length !== 1) throw Error('搜索续页需要单个查询')
+  if (!opts.session && /^t\d+\.\d+$/.test(opts['expand-thread'])) throw Error('楼层编号需要 --session')
+  if (visual) {
+    opts.limit ??= 12
+    if (Number(opts.limit) > 12) throw Error('总览每页最多 12 张')
+  }
   opts.limit = Number(
     opts.limit ?? (mode === 'ask' ? 100 : mode === 'search' ? 20 : opts['expand-thread'] ? 30 : 10),
   )
@@ -153,11 +216,12 @@ function parse() {
   if (opts.session !== undefined && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(opts.session))
     throw Error('无效的 session ID')
   if (mode === 'search') resolveSearchFilters(opts)
-  if (['list', 'note', 'read', 'skim', 'preview', 'comments', 'user'].includes(mode))
+  if (['list', 'corpus', 'note', 'read', 'skim', 'preview', 'comments', 'user'].includes(mode))
     for (const x of inputs) {
       if (mode === 'preview' && /^s[1-9]\d*$/.test(x)) continue
       if (mode !== 'user' && opts.session && /^(?:[a-f0-9]{24}|[1-9]\d{0,8})$/i.test(x)) continue
-      if (mode === 'list' || mode === 'preview' || opts.match) throw Error('请提供本会话中的编号或 ID')
+      if (mode === 'list' || mode === 'corpus' || mode === 'preview' || opts.match)
+        throw Error('请提供本会话中的编号或 ID')
       target(x, mode === 'user')
     }
   return { mode, inputs, opts }
@@ -212,7 +276,7 @@ async function main(request) {
     }
     if (!!state.blocked !== (mode === 'resume'))
       throw Error(state.blocked ? '等待人工处理，确认完成后用 resume 接回' : '该任务无需接回')
-    if (mode === 'list' || mode === 'preview' || opts.match) {
+    if (['list', 'preview', 'stats', 'corpus'].includes(mode) || opts.match) {
       const result = await execute(null, state, request, {})
       return {
         mode,
@@ -221,6 +285,7 @@ async function main(request) {
         stats: { elapsed_ms: Date.now() - stamp, navigations: 0, local: true },
       }
     }
+    request.dir = dir
     rmSync(reply, { force: true })
     const method =
       mode === 'resume' ? 'takeOverTaskSpace' : opts.session ? 'useTaskSpace' : 'createTaskSpace'
@@ -239,14 +304,22 @@ async function main(request) {
    }
    fs.writeFileSync(${json(reply)},JSON.stringify({state,result,stats}),{mode:0o600})`)
     const { state: next, result, stats } = JSON.parse(readFileSync(reply, 'utf8'))
+    const output = opts.compact || opts.brief ? compact(result) : result
+    const elapsed_ms = Date.now() - stamp
+    recordRun(
+      next,
+      mode,
+      { ...stats, elapsed_ms, result_bytes: Buffer.byteLength(json(output)) },
+      result,
+    )
     save(file, next)
     if (!opts.session && mode !== 'start' && !next.blocked) close()
     if (result.error) process.exitCode = 1
     return {
       mode,
       ...(closed ? {} : { session }),
-      ...(opts.compact || opts.brief ? compact(result) : result),
-      stats: { ...stats, elapsed_ms: Date.now() - stamp },
+      ...output,
+      stats: { ...stats, elapsed_ms: closed ? Date.now() - stamp : elapsed_ms },
     }
   } catch (e) {
     throw Error(e.message + ' [session ' + session + ']')
@@ -258,8 +331,19 @@ async function main(request) {
 }
 try {
   const req = parse()
-  if (req) console.log(json(await main(req)))
+  if (req) {
+    const result = await main(req)
+    if (req.opts.format === 'jsonl') {
+      process.stdout.on('error', (e) => {
+        if (e.code !== 'EPIPE') throw e
+      })
+      for (const record of result.records) console.log(json(record))
+    } else console.log(json(result))
+  }
 } catch (e) {
-  console.log(json({ error: e.message }))
+  const jsonl = process.argv.some(
+    (x, i) => x === '--format=jsonl' || (x === '--format' && process.argv[i + 1] === 'jsonl'),
+  )
+  ;(jsonl ? console.error : console.log)(json({ error: e.message }))
   process.exitCode = 1
 }

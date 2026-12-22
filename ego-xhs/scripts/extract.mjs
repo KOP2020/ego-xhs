@@ -21,18 +21,11 @@ export function mediaUrl(raw) {
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) return ''
   return /(^|\.)(xhscdn|xiaohongshu|rednote)\.com$/i.test(url.hostname) ? url.href : ''
 }
-// Self-contained page function. The note and download commands use the same
-// active note, carousel order and single video rendition in one evaluation.
-function extractNoteMedia(noteId, root, trusted) {
-  const live = document
-    .querySelector('#app')
-    ?.__vue_app__?.config?.globalProperties?.$pinia?._s?.get('note')
-  const state = live?.noteDetailMap?.[noteId] ? live : window.__INITIAL_STATE__?.note
-  const detail = state?.noteDetailMap?.[noteId] || state?.note?.[noteId]
-  const note = detail?.note || detail || (state?.note?.noteId === noteId ? state.note : null)
-  const images = new Set()
-  const list = Array.isArray(note?.imageList) ? note.imageList : []
-  for (const image of list) {
+// Preserve source indices, including repeated images and unavailable slots.
+export function pictures(note, trusted = mediaUrl) {
+  if (!Array.isArray(note?.imageList)) return []
+  const dimension = (value) => (Number.isSafeInteger(+value) && +value > 0 ? +value : undefined)
+  return note.imageList.map((image) => {
     const info = Array.isArray(image?.infoList) ? image.infoList : []
     const url = [
       image?.urlDefault,
@@ -43,8 +36,35 @@ function extractNoteMedia(noteId, root, trusted) {
     ]
       .map(trusted)
       .find(Boolean)
-    if (url) images.add(url.replace(/\/imageView\d+\/\d+\/w\/\d+\/([^?]+)(?:\?.*)?$/, '/$1'))
+    const fileId =
+      typeof image?.fileId === 'string' && image.fileId.length >= 12 ? image.fileId : undefined
+    return { url, fileId, width: dimension(image?.width), height: dimension(image?.height) }
+  })
+}
+
+export function timestamp(ms) {
+  return Number.isSafeInteger(ms) && ms >= 1e12 && ms < 1e13 ? new Date(ms).toISOString() : undefined
+}
+
+export function metadata(item, iso = timestamp) {
+  return {
+    published_at: iso(item?.time),
+    updated_at: iso(item?.lastUpdateTime),
+    author_id: /^[a-f0-9]{24}$/i.test(item?.user?.userId) ? item.user.userId : undefined,
   }
+}
+
+// Self-contained page function. The note and download commands use the same
+// active note, carousel order and single video rendition in one evaluation.
+function extractNoteMedia(noteId, root, trusted, pictures, meta) {
+  const live = document
+    .querySelector('#app')
+    ?.__vue_app__?.config?.globalProperties?.$pinia?._s?.get('note')
+  const state = live?.noteDetailMap?.[noteId] ? live : window.__INITIAL_STATE__?.note
+  const detail = state?.noteDetailMap?.[noteId] || state?.note?.[noteId]
+  const note = detail?.note || detail || (state?.note?.noteId === noteId ? state.note : null)
+  const slots = pictures(note, trusted)
+  const images = new Set(slots.map((x) => x.url).filter(Boolean))
   if (!images.size && root) {
     const slides = root.querySelectorAll(
       '.swiper-slide img, .carousel-image img, .note-slider img, .note-image img, .image-wrapper img, .media-container img',
@@ -93,10 +113,15 @@ function extractNoteMedia(noteId, root, trusted) {
   }
   const media = url ? [{ type: 'video', url }] : []
   for (const url of images) media.push({ type: 'image', url })
+  if (meta) {
+    meta.item = note?.noteId === noteId ? note : null
+    meta.pictures = slots
+    if (!meta.pictures.length) meta.pictures = [...images].map((url) => ({ url }))
+  }
   return media
 }
 
-export const NOTE_MEDIA_JS = `((id, root) => (${extractNoteMedia})(id, root, ${mediaUrl}))`
+export const NOTE_MEDIA_JS = `((id, root, meta) => (${extractNoteMedia})(id, root, ${mediaUrl}, ${pictures}, meta))`
 export const NOTE_EXTRACT_JS = `
       (() => {
         const bodyText = document.body?.innerText || ''
@@ -144,8 +169,9 @@ export const NOTE_EXTRACT_JS = `
           if (t) tags.push(t)
         })
 
+        const meta = {}
         const media = !scope ? []
-          : ${NOTE_MEDIA_JS}((${parseNoteId})(location.pathname), scope)
+          : ${NOTE_MEDIA_JS}((${parseNoteId})(location.pathname), scope, meta)
         const hasVideo = !!scope?.querySelector('video') || media.some(item => item.type === 'video')
         const video = scope?.querySelector('video')
         const timeText=scope?.querySelector('.xgplayer-time span:last-child')?.textContent?.trim()
@@ -158,7 +184,7 @@ export const NOTE_EXTRACT_JS = `
         const label = clean(ip) || [...(scope?.children || [])]
           .filter(el => el.matches('span, p')).map(clean).find(text => /^IP属地[:：]/.test(text))
         const locationText = label?.replace(/^IP属地[:：]\\s*/, '')
-        return { pageUrl: location.origin + location.pathname, securityBlock, loginWall, notFound, title, desc, author, likes, likesPresent,
+        return { ...(${metadata})(meta.item, ${timestamp}), pictures: meta.pictures, pageUrl: location.origin + location.pathname, securityBlock, loginWall, notFound, title, desc, author, likes, likesPresent,
           collects, comments, tags, media, hasVideo, duration, cover, date, location: locationText }
       })()
     `
@@ -270,7 +296,10 @@ function extractSearchRows(webHost) {
     const collects = cleanText(
       el.querySelector('[id="note-page-collect-board-guide"] .count, .collect-count')?.textContent,
     )
+    const image = detailLinkEl?.querySelector('img')
+    const cover = mediaUrl(image?.currentSrc) || mediaUrl(image?.src) || mediaUrl(image?.dataset?.src)
     results.push({
+      ...(cover ? { cover } : {}),
       title,
       ...(snippet && snippet !== title ? { snippet } : {}),
       date: cleanText(el.querySelector('.name-time-wrapper .time, .footer .date')?.textContent),
@@ -289,6 +318,7 @@ function extractSearchRows(webHost) {
   return results
 }
 const SEARCH_CARD_HELPERS_JS = `
+    const mediaUrl = ${mediaUrl};
     const searchCounts = info => (${searchCounts})(info, ${metricCount});
     const stripXhsAuthorDateSuffix = ${stripXhsAuthorDateSuffix};
     const extractSearchRows = ${extractSearchRows};

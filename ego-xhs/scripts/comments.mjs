@@ -2,11 +2,24 @@ import { parseXhsCommentTotal, parseXhsLikeCountText } from './extract.mjs'
 import { wait, check } from './shared.mjs'
 
 // Read a single DOM snapshot. Reply controls are scoped to one thread.
-export function commentSnapshot({ limit, replies, overview, threadId }) {
+export function commentSnapshot({ limit, replies, overview, threadId, exclude, knownThread }) {
   const root = document.querySelector('#noteContainer') || document
   const threads = [...root.querySelectorAll('.parent-comment')]
   const text = (e) => e?.textContent?.trim() || ''
+  const details = new Map()
+  const noteId = globalThis.location?.pathname?.split('/').filter(Boolean).at(-1)
+  const live = document
+    .querySelector('#app')
+    ?.__vue_app__?.config?.globalProperties?.$pinia?._s?.get('note')
+  const note = live?.noteDetailMap?.[noteId]
+  if (noteId && note?.note?.noteId === noteId) {
+    for (const c of note.comments?.list || []) {
+      details.set(c.id, c)
+      for (const sub of c.subComments || []) details.set(sub.id, sub)
+    }
+  }
   const results = [],
+    visible = [],
     controls = [],
     seen = new Set()
   const authorLink = root.querySelector(
@@ -34,11 +47,19 @@ export function commentSnapshot({ limit, replies, overview, threadId }) {
       return
     }
     if (id) seen.add(id)
+    const info = details.get(id)
+    const time = info?.createTime
     const uid = userId(el.querySelector('a[href*="/user/profile/"]'))
     const badge = [...el.querySelectorAll('.author-tag,.author-label,.tag')].some(
       (x) => text(x) === '作者',
     )
     const value = {
+      author_id: uid || info?.userInfo?.userId,
+      commented_at:
+        Number.isSafeInteger(time) && time >= 1e12 && time < 1e13
+          ? new Date(time).toISOString()
+          : undefined,
+      reply_to_id: parent ? info?.targetComment?.id : undefined,
       ...(badge || (uid && uid === poster) ? { is_author: true } : {}),
       id,
       author: text(el.querySelector('.author-wrapper .name,.name,.user-name')),
@@ -50,22 +71,43 @@ export function commentSnapshot({ limit, replies, overview, threadId }) {
       parent_id: parent?.id || '',
       images,
     }
-    results.push(value)
+    if (parent && !replies) visible.push(value)
+    else results.push(value)
     return value
   }
-  for (const [index, thread] of threads.slice(0, limit).entries()) {
+  // Filter by stable root IDs before applying the page size. Keep DOM indices
+  // for button validation, even after inserts or a change in ordering.
+  const omit = new Set(exclude)
+  let eligible = 0,
+    unidentified = 0
+  for (const [index, thread] of threads.entries()) {
     const main = thread.querySelector('.comment-item')
-    if (threadId && main?.id !== 'comment-' + threadId) continue
+    const id = main?.id?.replace(/^comment-/, '')
+    if (threadId) {
+      if (!knownThread && index >= limit) break
+      if (id !== threadId) continue
+    }
+    if (exclude && !id) {
+      unidentified++
+      continue
+    }
+    if (id && (omit.has(id) || seen.has(id))) continue
+    // One extra root is enough to tell a full final page from a page with a successor.
+    if (eligible >= limit) {
+      eligible++
+      break
+    }
     const parent = row(main)
-    if (!replies && !overview) continue
+    if (!parent) continue
+    eligible++
     const subs = thread.querySelectorAll('.comment-item-sub,.sub-comment-list .comment-item')
-    if (replies) for (const el of subs) row(el, parent || { author: '', id: '' })
+    for (const el of subs) row(el, parent)
     const button = [...thread.querySelectorAll('.show-more,.more-replies,.expand-replies')].find(
       (e) =>
         e.getBoundingClientRect().width &&
         /^(展开|更多回复|全部回复|查看.*回复|共\d+条回复|view.*repl)/i.test(text(e)),
     )
-    if (overview && parent) {
+    if (overview || !replies) {
       parent.visibleReplies = subs.length
       parent.canExpand = !!button
       if (button) {
@@ -81,12 +123,16 @@ export function commentSnapshot({ limit, replies, overview, threadId }) {
   }
   return {
     results,
+    visible,
     controls,
     skippedEmpty,
     parents: threads.length,
+    last: threads.at(-1)?.querySelector('.comment-item')?.id,
+    eligible,
+    unidentified,
     header: text(root.querySelector('.comments-container .total,.no-comments')),
     bar: text(root.querySelector('.interact-container .chat-wrapper .count')),
-    end: !!root.querySelector('.comments-container .end-container'),
+    end: !!root.querySelector('.comments-container .end-container,.no-comments'),
   }
 }
 
@@ -100,9 +146,15 @@ export function summarize(s, reason, clicks) {
     !exact ||
     loaded !== total ||
     !!s.controls.length ||
+    s.results.some((r) => r.canExpand) ||
+    !!s.unidentified ||
     s.skippedEmpty > 0 ||
     top < s.parents
   return {
+    retrieved_at: new Date().toISOString(),
+    ...(s.visible?.length
+      ? { visible: s.visible.map((x) => ({ ...x, likes: parseXhsLikeCountText(x.likes) })) }
+      : {}),
     commentTotal: total,
     loaded,
     topLevel: top,
@@ -112,10 +164,11 @@ export function summarize(s, reason, clicks) {
     stopReason: partial ? reason : 'complete',
     expansions: clicks,
     skippedEmpty: s.skippedEmpty,
+    ...(s.unidentified ? { unidentified: s.unidentified } : {}),
     results: s.results.map((x) => ({ ...x, likes: parseXhsLikeCountText(x.likes) })),
   }
 }
-export async function comments(p, opts) {
+export async function comments(p, opts, { exclude, knownThread = false } = {}) {
   const limit = opts['comment-limit'] ?? opts.limit
   const threadId = opts['expand-thread'],
     overview = !!opts.threads
@@ -127,7 +180,29 @@ export async function comments(p, opts) {
     3000,
     true,
   )
-  const snapshot = () => p.evaluate(commentSnapshot, { limit, replies, overview, threadId })
+  // Some lists replace earlier DOM rows on scroll. Retain the roots already
+  // examined in this command and request only the unfilled part of the page.
+  let carried
+  const snapshot = async () => {
+    const ids = carried?.ids || []
+    const part = await p.evaluate(commentSnapshot, {
+      limit: limit - ids.length,
+      replies,
+      overview,
+      threadId,
+      knownThread,
+      exclude: carried ? [...(exclude || []), ...ids] : exclude,
+    })
+    if (!carried) return part
+    return {
+      ...part,
+      results: [...carried.results, ...part.results],
+      visible: [...carried.visible, ...part.visible],
+      eligible: ids.length + part.eligible,
+      skippedEmpty: Math.max(carried.skippedEmpty, part.skippedEmpty),
+      unidentified: Math.max(carried.unidentified, part.unidentified),
+    }
+  }
   let s = await snapshot(),
     clicks = 0,
     scrolls = 0
@@ -136,6 +211,14 @@ export async function comments(p, opts) {
   for (;;) {
     await check(p)
     const summary = summarize(s, 'unknown', clicks)
+    if (s.parents === 0 && !s.results.length && !s.header && !s.end)
+      return { ...summary, partial: true, missing: null, stopReason: 'unconfirmed' }
+    if (!threadId) {
+      // End of the root list says nothing about unexpanded replies.
+      if (s.eligible > limit) summary.hasMore = true
+      else if (s.end || !summary.partial) summary.hasMore = false
+      else if (s.eligible >= limit) summary.hasMore = true
+    }
     if (overview) summary.scope = 'threads'
     if (threadId) {
       summary.scope = 'thread'
@@ -143,11 +226,9 @@ export async function comments(p, opts) {
       summary.threadFound = summary.results.some((x) => x.id === threadId)
       if (summary.threadFound && !s.controls.length)
         return { ...summary, stopReason: summary.partial ? 'thread_loaded' : 'complete' }
-      if (!summary.threadFound && (s.end || s.parents >= limit || scrolls >= 5))
+      if (!summary.threadFound && (s.end || (!knownThread && s.parents >= limit) || scrolls >= 5))
         return { ...summary, partial: true, stopReason: 'thread_not_found' }
     }
-    if (s.parents === 0 && !s.header && !s.end)
-      return { ...summary, partial: true, missing: null, stopReason: 'unconfirmed' }
     if (!summary.partial && !threadId) return summary
     if (Date.now() > deadline || clicks >= 20) return { ...summary, stopReason: 'budget' }
     const button = s.controls.find((b) => !failed.has(b.id || b.index))
@@ -182,50 +263,71 @@ export async function comments(p, opts) {
       s = await snapshot()
       continue
     }
-    if (s.end || s.parents >= limit || scrolls >= 5) {
+    if (summary.threadFound || s.end || s.eligible >= limit || scrolls >= 5) {
       const reason = s.controls.length
         ? 'replies_stalled'
-        : s.parents > limit || (!s.end && s.parents === limit)
+        : summary.hasMore
           ? 'limit'
-          : !replies
-            ? 'top_level_only'
-            : s.end
-              ? 'end_with_gap'
-              : 'scroll_limit'
+          : !s.end && scrolls >= 5
+            ? 'scroll_limit'
+            : !replies
+              ? 'top_level_only'
+              : 'end_with_gap'
       return { ...summary, stopReason: reason }
     }
+    if (!threadId && !s.controls.length && s.results.length) {
+      const ids = s.results.filter((row) => !row.is_reply).map((row) => row.id)
+      if (ids.every(Boolean)) carried = { ...s, ids }
+    }
     await p.evaluate(() => {
-      const last = [...document.querySelectorAll('.parent-comment')].at(-1)
+      const root = document.querySelector('#noteContainer') || document
+      const last = [...root.querySelectorAll('.parent-comment')].at(-1)
       last?.scrollIntoView({ block: 'end' })
     })
     scrolls++
     const changed = await wait(
       p,
-      (n) =>
-        document.querySelectorAll('.parent-comment').length > n ||
-        !!document.querySelector('.comments-container .end-container'),
-      s.parents,
+      ({ count, last }) => {
+        const root = document.querySelector('#noteContainer') || document
+        const rows = root.querySelectorAll('.parent-comment')
+        return (
+          rows.length > count ||
+          (last && rows[rows.length - 1]?.querySelector('.comment-item')?.id !== last) ||
+          !!root.querySelector('.comments-container .end-container')
+        )
+      },
+      { count: s.parents, last: s.last },
       2000,
       true,
     )
-    s = await snapshot()
     if (!changed) return { ...summary, stopReason: 'scroll_stalled', partial: true }
+    s = await snapshot()
   }
 }
 
-// Search only previously collected comments. Keep each matched reply with its root.
-export function findComments(entry, match) {
+// A visible reply is available locally even when the caller only requested roots.
+export function observedComments(entry) {
   const rows = new Map()
-  for (const discussion of Object.values(entry?.threads || {}))
-    for (const row of discussion.results) if (row.id) rows.set(row.id, row)
-  const matches = [...rows.values()].filter((row) =>
-    row.text.toLowerCase().includes(match.toLowerCase()),
-  )
-  const ids = new Set(matches.flatMap((r) => [r.id, r.parent_id]))
+  for (const discussion of Object.values(entry?.threads || {})) {
+    for (const row of [...discussion.results, ...(discussion.visible || [])]) {
+      const key = row.id || JSON.stringify([row.parent_id, row.author, row.text, row.time])
+      const old = rows.get(key)
+      const retrieved_at = row.retrieved_at || discussion.retrieved_at
+      if (!old?.retrieved_at || old.retrieved_at <= retrieved_at)
+        rows.set(key, { ...old, ...row, retrieved_at })
+    }
+  }
+  return [...rows.values()]
+}
+
+export function findComments(entry, match) {
+  const rows = observedComments(entry)
+  const matches = rows.filter((row) => row.text.toLowerCase().includes(match.toLowerCase()))
+  const ids = new Set(matches.flatMap((r) => [r.parent_id, r.reply_to_id]).filter(Boolean))
   return {
     scope: 'cache',
-    cached: rows.size,
+    cached: rows.length,
     matched: matches.length,
-    results: [...rows.values()].filter((r) => ids.has(r.id)),
+    results: rows.filter((r) => matches.includes(r) || ids.has(r.id)),
   }
 }

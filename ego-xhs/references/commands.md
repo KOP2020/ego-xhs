@@ -6,12 +6,14 @@
 |---|---|
 | `start [NAME]` | 返回 session UUID。后续每次传 `--session UUID`。不同空间共用浏览器账号。 |
 | `list [REF...]` | 从本地列出已收集的笔记，可按编号选取。按笔记 ID 去重，via 记录发现途径。 |
-| `status` | 查看本任务的标签页和缓存笔记数。 |
+| `status` | 查看本任务的标签页和近期详情缓存数量。 |
+| `stats` | 本地查看会话内的取数范围、耗时和缓存命中。 |
+| `corpus [REF...]` | 本地读取本次会话已取得的资料。可加 `--format jsonl`。 |
 | `resume`、`finish` | 在人工确认处理完毕后接回、正常结束并清理会话。 |
 
 `INPUT` 支持完整链接、含链接的分享文本、会话内的笔记 ID 或数字编号 `ref`。短编号只在当前会话有效。点点卡片另有 `source` 编号，可传给 preview。笔记 ID 与评论 ID 分属不同对象。
 
-- `--brief` 用于会话内的 search、user、list 和 ask。返回短编号，省略长链接和大段来源。search 和 list 可加 `--ranks` 查看各关键词及筛选条件下的原始名次。
+- `--brief` 用于会话内的 search、user、list、ask 和 comments。返回短编号，省略长链接和大段来源。search 和 list 可加 `--ranks` 查看各关键词及筛选条件下的原始名次。
 - `--compact` 省略空值、部分元数据和小红书链接的查询参数，媒体仅保留数量。完整输出保留可打开的原始链接。不要公开访问参数。
 - `--new` 仅返回本会话还未输出的搜索卡片、正文或评论。三者分别记录。重复命中仍更新来源和排名。预览不会标记已读。泛读已交付全文后再用 read --new 读取详情，bodyOmitted 表示只补充元数据或讨论。此选项控制输出，不代表网站按发布时间排序。
 - `--refresh` 强制重新获取。与 `--new` 同时使用仅适用于 comments，按评论 ID 返回新增项。点点刷新会重新提交问题。
@@ -25,7 +27,7 @@
 | `user URL` | 作者简介和公开笔记，默认 10 篇。 |
 | `ask QUESTION --sources` | 在点点新对话提交问题并读取来源。advertised 为回答声称的参考量，panel_total 为面板数量，source_count 为实际提取量，unique_notes 为有笔记 ID 的独立原帖数。partial 表示来源面板可能未读全。 |
 
-`--limit` 控制每个搜索词或作者返回的笔记数，范围 1–30。点点来源上限单独为 100。`--more` 从上次返回的位置继续，仅支持最近一次相同关键词或作者及相同筛选条件。结果少于请求数量不等于网站没有其他内容。
+`--limit` 控制每个搜索词或作者返回的笔记数，范围 1–30。点点来源上限单独为 100。`--more` 从上次返回的位置继续，每个关键词或作者和对应的筛选条件分别记住进度。每次续取一个查询。缓存不足时可能重新打开搜索页，按笔记 ID 合并，排名表示该次会话中首次收集的顺序。结果少于请求数量不等于网站没有其他内容。
 
 `--sort` 支持 comprehensive、latest、most-liked、most-commented、most-collected。`--note-type` 支持 all、image、video。`--publish-time` 支持 anytime、day、week、half-year。筛选后核对页面选中状态，失败时不能假定选项生效。
 
@@ -42,26 +44,75 @@
 
 - preview、skim、read 每批最多接受 30 个输入。preview 默认返回 180 个字符，skim 默认 450 个。`--chars N` 设为 1–20000。`--focus TEXT` 在原文中做不区分大小写的字面匹配，优先返回首个匹配处的连续上下文。未命中时返回开头并标记 matched 为 false。truncated 为真时，start 和 length 是起点和全文字符数。用更大的窗口或 read 核实上下文。
 - skim 默认 `--transport auto`。优先复用缓存，有本会话搜索页时请求同站详情 HTML，核对页面、笔记 ID 和正文后提取。缺少可验证内容时改读渲染页。html 模式要求有可用搜索页和笔记链接，不回退。page 模式使用渲染页。对照测试时加 `--refresh` 跳过本地缓存。访问限制会中止队列。
-- `--jobs N` 为 1–3。skim 默认 2，read 默认 1。渲染页按需分配，结束后关闭额外标签。结果保持输入顺序。多路并发共享账号，可能触发访问限制。
-- `--images INDEX[,INDEX...]` 或 `--images all` 用于 read 和 note。按从 1 开始的序号下载到系统临时目录，单路执行，每张上限 24 MB。下载文件独立于会话缓存。视频可查看 hasVideo、duration 和 cover。
+- `--jobs N` 为 1–3。skim 默认 2，read 和 comments 默认 1。渲染页按需分配，结束后关闭额外标签。结果保持输入顺序。多路并发共享账号，可能触发访问限制。
+## 图片
+
+以下四个命令都需要 `--session UUID`。REF 是笔记编号，INDEX 是配图在原帖中的顺序，从 1 开始。按需把返回的本地文件交给 Agent 的看图工具。
+
+| 命令 | 输出 |
+|---|---|
+| `covers REF [...]` | 使用搜索卡片的封面，优先复用当前搜索页已加载的资源。标注 REF 和实际像素尺寸。缺少封面时不打开笔记。 |
+| `gallery REF [...]` | 按输入顺序拼接多篇笔记的配图，标注 REF.INDEX。复用泛读或详情中的配图信息。缺少时才获取 HTML 或打开详情页。 |
+| `images REF.INDEX [...] [--size N]` | 返回 `files`。省略尺寸时提供网页配图文件，指定尺寸时输出等比例缩放的 JPEG。 |
+| `crop REF.INDEX --region X,Y,W,H [--size N]` | 用配图文件的原始像素坐标裁剪一张图，左上角为原点。先裁剪再缩放，越界时报告原图尺寸。 |
+
+- 总览输出 JPEG 路径 `path` 和 `items`。每次最多 30 个输入，总览每页默认 12 张。用 `--limit 1..12` 减少张数，续页沿用同一组输入并传 `--offset N`，N 取上次的 `next_offset`。后续笔记的配图数尚未获取时 `total` 为空。部分图片缺失时检查 `partial` 和 `errors`，可用图片保留原编号。
+- `--size N` 将长边设为 1–4096 像素。总览和缩放结果的 `source_width`、`source_height` 是实际解码尺寸，可能小于页面声明的宽高。裁剪用解码尺寸，不能直接套用总览坐标。
+- `read` 和 `note` 也支持 `--images INDEX[,INDEX...]` 或 `--images all`，单路执行。视频可查看 hasVideo、duration 和 cover。
+- 图片文件每张上限 24 MB。会话内按文件标识和尺寸复用，缺少标识时按地址复用。封面与正文图片可有不同尺寸。会话内的文件在 `finish` 时删除。一次性命令的图片保存在系统临时目录。搜索和泛读不会为看图额外下载或拼图，网页本身可能加载资源。
 
 ## 评论
 
-`comments INPUT` 默认读取一级评论。`--comment-limit N` 控制每篇一级评论数，默认 10，指定楼层时默认检查前 30 条，范围 1–30，兼容 `--limit`。子回复另计。以下方式互斥。
+`comments INPUT [...]` 可批量读取最多 30 篇笔记。多篇按笔记分组，顺序与输入一致。每篇默认 10 个主楼，`--limit N` 或 `--comment-limit N` 设置每批 1–30 个，子回复另计。可以在同一会话中多次续读。
 
-| 选项 | 范围 |
+| 命令或选项 | 返回内容 |
 |---|---|
-| `--threads` | 列出一级评论及页面显示的回复数量、展开状态，不点击展开按钮。visibleReplies 为已显示数，remainingReplies 为按钮标出的剩余数。 |
-| `--expand-thread COMMENT_ID` | 按一级评论的 id 展开指定楼层。threadFound 为假时检查一级评论范围。 |
-| `--with-replies` | 在所选一级评论范围内逐楼展开。 |
-| `--match TEXT` | 仅读会话缓存中的评论，按字面匹配文字，带回命中的回复及其一级评论。 |
+| `comments REF [...]` | 一级评论的原始字段。页面上已呈现的子回复同时进入缓存，cachedReplies 记录额外缓存的数量。 |
+| `comments REF [...] --brief` | 按楼层列出主楼和已呈现的回复。保留原话，不点击展开。 |
+| `--threads` | 只列主楼和展开状态。可加 `--brief`。visibleReplies 为已显示数，完整版 remainingReplies 为按钮标出的剩余数。 |
+| `--more` | 每篇略过已经浏览的主楼 ID，续读下一批。可与 `--brief`、`--threads`、`--with-replies` 或 `--new` 搭配。 |
+| `--expand-thread THREAD` | 核对一篇笔记的指定楼层。接受主楼原始 ID 或简版返回的 thread。可加 `--new` 只取新增回复。 |
+| `--with-replies` | 在本批主楼范围内逐楼展开。 |
+| `--match TEXT` | 只查已缓存的文字，带回已缓存的主楼和直接回复对象。省略输入时查询整场会话。多篇只列有匹配的笔记，searched 为查询篇数。可加 `--brief`。 |
 
-parent_id 指向一级评论，reply_to 是显示的回复对象或一级作者名。is_author 只在页面有作者标记或账号链接吻合时标注。loaded 是此次范围内读取的评论条数，returned 是增量过滤后的返回数。commentTotal、missing 和 partial 相对于整篇笔记。总数未知或为缩写时不推算缺失数。
+`--threads`、`--expand-thread`、`--with-replies` 和 `--match` 互斥。`--brief`、`--more`、`--match` 和楼层短编号均需 `--session UUID`。
 
-每次只点击目标讨论中的明确展开按钮。单篇最多 20 次展开、5 次滚动，循环预算 25 秒。stopReason 可标示达到范围限制、未找到楼层、页面无进展或预算用完。thread_loaded 仅指选定楼层已无可见展开按钮。complete 表示条数与当前网页总数一致。
+### 按楼层阅读
+
+简版的 results 每项是一层，thread 形如 `tREF.N`，按本会话首次返回主楼的顺序编号。原始 ID 仍可通过 corpus 查到。text 是主楼原文，replies 为其子回复，is_author 标识笔记作者，images 为图片数量，canExpand 表示还有可展开的回复。子回复的 to 指向同一组 replies 中从 1 开始的位置，缺少明确关联时保留可取得的回复对象。核实身份、时间和原始关系可用完整版或 corpus。
+
+`--new` 只过滤已经返回过的评论 ID，和翻页分别记录。仅缓存的回复仍可作为新增项返回。简版里如果只有回复是新增的，主楼会标明 context 并保留原文，不计入 returned。完整版的 parent_id 指向主楼，reply_to_id 在网页提供时指向直接回复对象。
+
+### 翻页与完整性
+
+- 每篇的进度独立。先用 comments 或 read 的评论选项读取首批。续读时可改变批量大小，不能同时刷新、匹配或指定展开楼层。刷新会重新检查第一页，保留原有编号。网页重排、隐藏或删除评论都可能影响覆盖。无 ID 的主楼无法可靠续读，unidentified 表示因此跳过的条数。
+- hasMore 表示是否还可尝试读取更多主楼，无法判断时省略。主楼到底也可能有折叠回复。已到底的笔记再次续读返回空列表，stopReason 为 end。遇到加载停滞或访问限制应检查原因。
+- loaded 是本次范围内的评论条数，returned 是增量过滤后的新增条数。commentTotal 为整篇显示的评论总量。missing 和 partial 用当前批次与整篇比较。总数未知或为缩写时不推算缺失数。会话累计覆盖量见 stats 的 available 和 returned。
+- 按原始 ID 首次定位默认检查前 30 个主楼，已浏览的楼层可按 ID 在更深处查找。单次每篇最多 20 次展开、5 次滚动，循环预算 25 秒。threadFound 为假表示在本次范围中未找到。thread_loaded 仅指目标楼层已无可见展开按钮。complete 表示本次读取与当前网页总数一致。
+
+## 会话数据
+
+`corpus [REF...] --session UUID` 默认返回 `schema: 1` 和 `records`。加 `--format jsonl` 后标准输出每行一个对象，失败时写入标准错误并返回非零退出码。省略编号时包含整个会话，指定编号时只保留相关笔记及其来源。可按 `note_id` 关联，`ref` 只在本会话有效。来源链接 `source_url` 不带查询参数和片段，部分链接直接打开时可能需要重新搜索。
+
+| source_type | 内容 |
+|---|---|
+| note | 每篇一条。title、author、author_id、via、ranks、snippet、text、body_status、body_returned、image_count、cached_comments。snippet 是卡片片段，text 是已取得的正文。 |
+| comment | 按笔记和 comment_id 去重。thread 为已有楼层编号。text、author、author_id、parent_id、reply_to_id、is_author、image_count。只覆盖已取得的讨论，父评论可能缺失。 |
+| image | 以 note_id 和 image_index 定位。width、height 为网页提供的尺寸，available 表示有可用地址，未必已下载。 |
+| diandian | source 为独立来源编号，kind 是原卡片类型，query 为提问，text 为摘录。仅在能对应到笔记时提供 note_id 和 ref。 |
+
+`body_status` 为 available、empty、unread 或 unavailable，分别表示本地有正文、已读但没有文字、尚未读取、曾返回但旧会话中已无正文。`body_returned` 为 none、excerpt 或 full，表示泛读和详情命令此前交付的正文范围。预览、匹配和 corpus 不改变增量标记。命令不会补抓缺失内容，也不输出内部缓存、图片地址或会话文件路径。原文和作者信息仍可能含个人信息。
+
+`published_at`、`updated_at`、`commented_at` 由页面明确提供的时间转换为 UTC ISO 8601。`retrieved_at` 是获取时间。未知时省略，页面相对日期保留在 date 中。评论按多次读取的并集保留，可能含历史内容。判断当前完整性时核对最近一次评论读取的范围与停止原因。
 
 ## 缓存和耗时
 
-会话缓存保存在用户私有的 `~/.cache/ego-xhs` 中，包含带访问参数的链接、最近搜索、点点结果及最多 60 篇笔记详情。评论按读取范围分别缓存。HTML 泛读缓存只提供文字和少量元数据，完整详情、图片和评论仍需渲染页。finish 清理会话。不要分享缓存文件。
+私有目录 `~/.cache/ego-xhs` 包含带访问参数的链接、各查询进度、点点来源和图片文件。最多保留近期 60 篇的完整详情缓存。较早的正文、已取得的评论和图片索引仍可在本会话内访问。结束时运行 `finish` 清理。不要分享缓存文件。
 
-stats.elapsed_ms 是命令内总耗时。fetches 为 HTML 请求数，navigations 为显式页面跳转数。fetch_ms、navigation_ms、wait_ms、evaluation_ms 为对应操作累计耗时，并发时可超过总耗时。cache_hits 表示缓存命中，tab_hits 表示详情页复用。texts、truncated 统计此次泛读中有文字和被截断的条数。local 为真表示整个命令只访问本地文件。
+每条命令的 stats.elapsed_ms 是命令内部耗时。fetches 为 HTML 请求数，navigations 为显式页面跳转数。fetch_ms、navigation_ms、wait_ms、evaluation_ms 为对应操作累计耗时，并发时可超过总耗时。cache_hits 表示缓存命中，tab_hits 表示详情页复用。texts、truncated 统计此次泛读中有文字和被截断的条数。local 为真表示整个命令只访问本地文件。
+
+`stats --session UUID` 仅读取本地累计值。
+
+- totals 累计本版本记录的浏览器命令次数、错误、耗时及操作计数。result_bytes 为结果主体的 UTF-8 字节数，不含外层命令、会话和计时字段。image_downloads、image_bytes 仅统计工具额外下载的图片，browser_image_hits 和 image_cache_hits 分别表示浏览器资源和本地图片缓存命中。
+- available 列出已收集的笔记、取得详情的笔记、缓存的评论、配图索引和点点来源数量。returned 按增量输出记录统计独立卡片、笔记正文和有 ID 的评论，full_bodies 为此前返回全文的笔记数。
+- 计数不含模型推理、视觉 token 和实际阅读情况。仅读本地文件的命令不会改动累计值。
