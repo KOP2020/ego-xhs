@@ -1,0 +1,9 @@
+.DS_Store
+node_modules/
+.cache/
+.env
+.env.*
+*.log
+*.zip
+coverage/
+tests/verification.md

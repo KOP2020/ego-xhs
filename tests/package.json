@@ -1,0 +1,11 @@
+{
+  "devDependencies": {
+    "linkedom": "^0.18.12",
+    "prettier": "^3.10.3"
+  },
+  "name": "ego-xhs-tests",
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "private": true
+}

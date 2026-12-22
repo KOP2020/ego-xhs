@@ -1,0 +1,4 @@
+interface:
+  display_name: "小红书检索"
+  short_description: "用 ego-lite 搜索小红书和点点，核对原帖、配图与评论回复"
+  default_prompt: "使用 $ego-xhs 检索小红书，核对原帖、评论和来源，标明未能验证的信息。"
