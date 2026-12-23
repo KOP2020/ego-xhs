@@ -6,9 +6,13 @@
 
 在同一个任务空间中，搜索结果和点点来源按笔记 ID 合并。可直接用短编号批量泛读、查缓存片段、查看原始排名或展开指定评论楼层。文字检索只记录网页已有的图片信息。需要看图时可以生成带编号的总览，再选图放大或裁剪。图片由当前 Agent 阅读。
 
+![Agent 调用 ego-xhs CLI 检索笔记、评论和配图，按需读取本地会话缓存或通过 ego lite 访问小红书，再核对证据并附上来源。](docs/ego-xhs-architecture.png)
+
+图 1　ego-xhs 系统架构 · [SVG 源文件](docs/ego-xhs-architecture.svg)
+
 ## 安装
 
-准备 Node.js 22 或更高版本。安装 ego lite，完成初次设置，在浏览器里登录小红书。先在终端检查 `node --version` 和 `ego-browser skill`。运行时不依赖 OpenCLI 服务或额外的 npm 包。
+准备 Node.js 22 或更高版本。安装 [ego lite](https://lite.ego.app/)，完成初次设置，在浏览器里登录小红书。先在终端检查 `node --version` 和 `ego-browser skill`。运行时不依赖 OpenCLI 服务或额外的 npm 包。
 
 **让 Codex 安装**。把下面这句发给 Codex。
 

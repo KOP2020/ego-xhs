@@ -5,7 +5,9 @@ description: 用本机 ego-lite 检索小红书（XHS、RedNote），批量阅�
 
 # 小红书检索
 
-使用 Node.js 22+ 和已登录的 ego-lite。先运行 `ego-browser skill`，遵循本机指南。用 `ego-xhs --help` 查看接口。若命令不在 PATH，用本技能目录下的 `node scripts/xhs.mjs` 代替。默认输出 JSON。参数、字段与缓存规则见[命令说明](references/commands.md)。
+使用前请先安装 [ego lite](https://lite.ego.app/)，并在其中登录小红书。
+
+需要 Node.js 22 或更高版本。先运行 `ego-browser skill`，遵循本机指南。用 `ego-xhs --help` 查看接口。若命令不在 PATH，用本技能目录下的 `node scripts/xhs.mjs` 代替。默认输出 JSON。参数、字段与缓存规则见[命令说明](references/commands.md)。
 
 ## 判断阅读范围
 

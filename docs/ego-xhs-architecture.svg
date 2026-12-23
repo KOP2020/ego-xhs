@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="722" viewBox="0 0 1200 722" role="img" aria-labelledby="title desc">
+  <title id="title">Architecture of ego-xhs</title>
+  <desc id="desc">Guided by SKILL.md, the agent chooses CLI tools, reads returned evidence and refines its search before citing sources. The ego-xhs CLI supports search, notes, comments and images. It can query the local session cache without opening a browser. Live retrieval uses the ego-browser interface to access Xiaohongshu through an ego lite task space.</desc>
+  <defs>
+    <style>
+      text { font-family: "STIX Two Text","Times New Roman",serif; fill: #192637; text-anchor:middle; }
+      .h { font-size:34px; font-weight:700; }
+      .name { font-size:28px; font-weight:700; }
+      .term { font-size:26px; font-weight:700; }
+      .verb { font-size:26px; }
+      .edge { font-size:24px; font-style:italic; }
+      .mono { font-family:Menlo,Consolas,"Liberation Mono",monospace; font-size:20px; }
+      .begin {text-anchor:start}
+      .end {text-anchor:end}
+      .cool { fill:#264c77 }
+      .warm { fill:#714519 }
+      .jade { fill:#155e59 }
+      .mute { fill:#45586b }
+      .ink {stroke:#25364b;stroke-width:2.6;fill:none;stroke-linejoin:round;stroke-linecap:round}
+      .pict {stroke:#24476d;stroke-width:2.5;fill:#fff;stroke-linecap:round;stroke-linejoin:round}
+      .wire {fill:none;stroke:#26374b;stroke-width:2.6;marker-end:url(#arrow)}
+      .both {marker-start:url(#arrow)}
+    </style>
+    <marker id="arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0 1 11 6 0 11 2.1 6Z" fill="#26374b"/>
+    </marker>
+    <marker id="feedback" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 1 11 6 0 11 2 6Z" fill="#875828"/>
+    </marker>
+  </defs>
+  <path fill="#fff" d="M0 0H1200V722H0Z"/>
+
+  <!-- The user-facing loop. -->
+  <g id="io">
+    <g transform="translate(104,72)" class="ink">
+      <path fill="#e9eff7" d="M-8-25H30Q40-25 40-15V11Q40 20 31 20H26V31L12 20H-8Q-18 20-18 11V-15Q-18-25-8-25Z"/>
+      <path fill="#fff" d="M-32-34H10Q20-34 20-24V3Q20 12 10 12H-14L-30 24V12H-32Q-42 12-42 3V-24Q-42-34-32-34Z"/>
+      <path stroke="#365e83" stroke-width="4" d="M-20-19C-20-29-2-30-2-19Q-2-14-8-11Q-12-9-12-5"/>
+      <circle cx="-12" cy="2" r="2.5" fill="#365e83" stroke="none"/>
+    </g>
+    <text x="104" y="142" class="term">User query</text>
+    <path class="wire" d="M165 91H237"/>
+    <path class="wire" d="M962 91H1035"/>
+    <g class="ink" transform="translate(1096,71)">
+      <path fill="#e9eff7" d="M-36-24H12L24-12V37H-36Z"/>
+      <path fill="white" d="M-27-34H14L29-19V28H-27Z"/>
+      <path fill="#d2dfef" d="M14-34V-19H29"/>
+      <path d="M-15-16H3M-15-5H15M-15 6H3" stroke="#486683"/>
+      <path fill="#ddf1ec" stroke="#23685f" d="M11 10H44V33H11Z"/>
+      <path stroke="#23685f" stroke-width="2.1" d="M21 16H18V27H21M34 16H37V27H34M26 18L28 16V27M25 27H31"/>
+    </g>
+    <text x="1096" y="142" class="term">Cited answer</text>
+  </g>
+  <g id="agent">
+    <rect x="240" y="24" width="720" height="140" rx="11" fill="#fff7e7" stroke="#a46e34" stroke-width="2.2"/>
+    <g transform="translate(289 66)" stroke="#8b5928" stroke-width="2.4" fill="none" stroke-linejoin="round">
+      <path d="M-18-11L0-22 19-11V11L0 22 -18 11Z M-18-11L19 11M-18 11L19-11M0-22V22"/>
+      <g fill="#fffaf1"><circle cy="-22" r="5"/><circle cy="22" r="5"/><circle cx="-18" cy="-11" r="5"/><circle cx="19" cy="-11" r="5"/><circle cx="19" cy="11" r="5"/><circle cx="-18" cy="11" r="5"/></g>
+      <circle r="7" fill="#efb850"/>
+    </g>
+    <text x="331" y="77" class="h begin warm">Agent<tspan dx="10" font-size="27" font-weight="400">(Codex)</tspan></text>
+    <text class="edge warm end" x="763" y="74">guided by</text>
+    <g transform="translate(779 49)" stroke="#8a5b2a" stroke-width="2" stroke-linejoin="round" fill="#fff">
+      <path d="M0 0H16L24 8V31H0Z"/><path fill="#f4d18b" d="M16 0V8H24"/><path d="M5 14H19M5 20H19M5 25H14"/>
+    </g>
+    <text x="916" y="74" class="mono warm end">SKILL.md</text>
+    <path d="M265 99H935" stroke="#dbbd93" stroke-width="1.5"/>
+    <text x="397" y="140" class="verb">Select tools</text>
+    <text x="803" y="140" class="verb">Assess evidence</text>
+    <path d="M695 136H505" fill="none" stroke="#875828" stroke-width="2.1" stroke-dasharray="7 5" marker-end="url(#feedback)"/>
+    <text x="600" y="125" class="edge warm" style="font-size:22px">iterate</text>
+  </g>
+
+  <!-- Agent and adapter exchange CLI calls and structured results. -->
+  <g id="calls">
+    <path d="M397 165V238" class="wire"/>
+    <text x="375" y="208" class="edge end">CLI calls</text>
+    <path d="M803 240V166" class="wire"/>
+    <text x="825" y="208" class="edge begin">Results &amp; image paths</text>
+  </g>
+  <g id="adapter">
+    <rect x="27" y="240" width="1146" height="251" rx="11" stroke="#3d648d" stroke-width="2.4" fill="#ebf2fc"/>
+    <g transform="translate(55 260)" class="pict">
+      <rect width="46" height="34" rx="4" fill="#31577e"/>
+      <path d="M9 9L17 17 9 25M23 25H36" stroke="white" stroke-width="3" fill="none"/>
+    </g>
+    <text x="117" y="287" class="h begin cool">ego-xhs CLI</text>
+    <text x="1142" y="285" style="font-size:23px" class="end cool">ID deduplication<tspan dx="22">·</tspan><tspan dx="22">Batch scheduling</tspan><tspan dx="22">·</tspan><tspan dx="22">Incremental results</tspan></text>
+    <rect x="48" y="311" width="1104" height="160" rx="5" fill="#fff" stroke="#9fb8d3" stroke-width="1.6"/>
+    <path d="M324 328V454M600 328V454M876 328V454" stroke="#acc0d6" stroke-width="1.6"/>
+    <g id="discovery">
+      <g transform="translate(186 358)" class="pict">
+        <rect x="-40" y="-23" width="62" height="46" rx="4" fill="#ccdef3"/>
+        <rect x="-33" y="-29" width="62" height="46" rx="4"/>
+        <path d="M-23-18H15" stroke-width="5" stroke="#90b4db"/>
+        <path d="M-23-6H-9M-23 5H-12"/>
+        <circle cx="14" cy="5" r="17" fill="#e5f2ff"/>
+        <path d="M26 17L40 31" stroke-width="6"/><path d="M5 4Q6-4 14-5" fill="none" stroke="#6393c9"/>
+      </g>
+      <text class="name" x="186" y="422">Discovery</text>
+      <text class="mono cool" x="186" y="451">search · ask</text>
+    </g>
+    <g id="reading">
+      <g transform="translate(462 358)" class="pict">
+        <rect x="-27" y="-25" width="49" height="58" rx="3" fill="#c9ddf4" transform="rotate(-11)"/>
+        <path d="M-18-30H18L31-17V28H-18Z"/>
+        <path fill="#cfdef3" d="M18-30V-17H31"/>
+        <path d="M-8-17H8M-8-7H20M-8 15H16"/>
+        <path d="M-10 4H21" stroke="#f1c76b" stroke-width="8" stroke-linecap="butt"/>
+        <path d="M-8 4H19" stroke-width="1.8"/>
+      </g>
+      <text class="name" x="462" y="422">Notes</text>
+      <text class="mono cool" x="462" y="451">skim · read</text>
+    </g>
+    <g id="discussion">
+      <g transform="translate(738 358)" class="pict">
+        <path fill="none" d="M-28-4V18Q-28 24-21 24H-13"/>
+        <rect x="-39" y="-28" width="64" height="29" rx="7" fill="#d3e6fb"/>
+        <path d="M-28-17H14M-28-9H2"/>
+        <path d="M-5 8H33Q40 8 40 15V25Q40 31 33 31H-5Q-12 31-12 25V15Q-12 8-5 8Z"/>
+        <g fill="#38628e" stroke="none"><circle cx="3" cy="20" r="2.8"/><circle cx="14" cy="20" r="2.8"/><circle cx="25" cy="20" r="2.8"/></g>
+      </g>
+      <text class="name" x="738" y="422">Discussions</text>
+      <text class="mono cool" x="738" y="451">comments</text>
+    </g>
+    <g id="visuals">
+      <g transform="translate(1014 358)" class="pict">
+        <rect x="-35" y="-26" width="62" height="45" rx="4" fill="#c9def4" transform="rotate(-9)"/>
+        <rect x="-29" y="-17" width="65" height="46" rx="3"/>
+        <circle cx="17" cy="-5" r="5" fill="#efbd5e" stroke="none"/>
+        <path d="M-28 15L-10-4 7 14 17 5 35 22V28H-28Z" fill="#b6d6ed"/>
+        <path d="M7 14L13 20"/>
+        <path d="M27-26H45V-8M45 17V36H27" stroke="#3775ac" stroke-width="3.1" fill="none"/>
+      </g>
+      <text class="name" x="1014" y="422">Images</text>
+      <text class="mono cool" x="1014" y="451">gallery · crop</text>
+    </g>
+  </g>
+
+  <!-- The CLI has a local data path and a live browser path. -->
+  <g id="interfaces">
+    <path class="wire both" d="M265 494V566"/>
+    <text x="288" y="539" class="edge begin">Local I/O</text>
+    <path class="wire both" d="M735 494V566"/>
+    <text x="756" y="539" class="mono begin">ego-browser</text>
+  </g>
+  <g id="cache">
+    <rect x="27" y="569" width="476" height="128" rx="11" fill="#edf8f5" stroke="#38817a" stroke-width="2.2"/>
+    <g transform="translate(91 632)" fill="#fff" stroke="#235f5b" stroke-linejoin="round" stroke-width="2.7">
+      <path d="M-32-24V24A32 11 0 0 0 32 24V-24" fill="#fcfffe"/>
+      <path d="M-32-8A32 11 0 0 0 32-8M-32 8A32 11 0 0 0 32 8" fill="none"/>
+      <ellipse cy="-24" rx="32" ry="11" fill="#a6d8cd"/>
+      <path d="M-22-11L-22-6M-22 5L-22 10M-22 21L-22 26" stroke-width="4" stroke="#66b5a6" stroke-linecap="round"/>
+    </g>
+    <text x="153" y="624" class="name begin jade">Session cache</text>
+    <text x="153" y="663" class="mono begin jade">preview · corpus · stats</text>
+  </g>
+  <g id="browser">
+    <rect x="553" y="569" width="364" height="128" rx="11" fill="#f3f5fa" stroke="#5c6f89" stroke-width="2.2"/>
+    <g transform="translate(625 633)" class="ink">
+      <rect x="-40" y="-35" width="74" height="57" rx="4" fill="#c6d2e5"/>
+      <rect x="-32" y="-26" width="74" height="57" rx="4" fill="#fff"/>
+      <path d="M-31-10H41"/>
+      <path d="M-20 0H-4V20H-20Z" fill="#bcd7ee" stroke="none"/>
+      <path d="M4 1H30M4 10H24M4 19H18" stroke="#536b86"/>
+      <g fill="#647994" stroke="none"><circle cx="-22" cy="-18" r="2.3"/><circle cx="-13" cy="-18" r="2.3"/><circle cx="-4" cy="-18" r="2.3"/></g>
+    </g>
+    <text x="700" y="624" class="name begin">ego lite</text>
+    <text x="700" y="662" class="term mute begin" style="font-weight:400">Task space</text>
+    <path d="M923 625H1021" class="wire both"/>
+    <g transform="translate(1090 616)">
+      <rect x="-36" y="-35" width="72" height="72" rx="16" fill="#e93349"/>
+      <text x="0" y="8" style="font-family:'Hiragino Sans GB','PingFang SC','Noto Sans CJK SC',sans-serif;font-weight:bold;letter-spacing:-1px;font-size:21px;fill:#fff">小红书</text>
+    </g>
+    <text x="1090" y="688" class="term">Xiaohongshu</text>
+  </g>
+</svg>
