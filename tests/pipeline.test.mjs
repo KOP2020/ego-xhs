@@ -5,7 +5,6 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { htmlNote } from '../ego-xhs/scripts/skim.mjs'
 import { orderedPool } from '../ego-xhs/scripts/batch.mjs'
 import { home, mergeRows } from '../ego-xhs/scripts/shared.mjs'
 import {
@@ -28,44 +27,6 @@ function setup() {
   remember(state, input, 'q')
   return state
 }
-function response(text, overrides = {}) {
-  const note = { noteId: id, title: '标题', desc: text, type: 'normal', imageList: [{}] }
-  const body =
-    '<div id="noteContainer"><div id="detail-desc">文</div></div><script>window.__INITIAL_STATE__={"a":undefined,"b":new Set([]),"c":new Map([]),"note":{"noteDetailMap":{"' +
-    id +
-    '":{"note":' +
-    JSON.stringify(note) +
-    '}}}}</script>'
-  return { url, status: 200, body, ok: true, ...overrides }
-}
-test('HTML projection handles framework literals but never evaluates scripts', () => {
-  const text = 'undefined "a" new Map([])\\n😀'
-  const res = response(text)
-  assert.equal(htmlNote(res, id).desc, text)
-  assert.equal(htmlNote(res, second), undefined)
-  assert.equal(htmlNote({ ...res, url: home + '/explore/' + second }, id), undefined)
-  assert.equal(htmlNote(response(''), id), undefined)
-  assert.equal(htmlNote({ ...res, body: res.body.replace('detail-desc', 'missing') }, id), undefined)
-  assert.equal(
-    htmlNote({ ...res, body: res.body.replace('undefined', '(globalThis.evaluated=1)') }, id),
-    undefined,
-  )
-  assert.equal(globalThis.evaluated, undefined)
-  assert.ok(!JSON.stringify(htmlNote(res, id)).includes('noteDetailMap'))
-})
-test('access restrictions take priority over HTML and fallback', () => {
-  for (const r of [
-    response('a', { status: 429 }),
-    response('a', { url: home + '/login' }),
-    response('a', { body: '请完成验证' }),
-    response('a', { body: '<div class="login-modal"></div>' }),
-  ]) {
-    assert.throws(
-      () => htmlNote(r, id),
-      (e) => e.blocked,
-    )
-  }
-})
 test('short references never change after cache eviction or merging aliases', () => {
   const s = setup()
   for (let i = 0; i < 65; i++) cacheEntry(s, String(i), { note: { id: String(i) } })
@@ -125,7 +86,10 @@ test('source fragments survive other questions, remain distinct and label missin
       { ...input, quote: '原文', type: 'note' },
     ],
   })
-  addSources(s, { query: 'b', sources: [{ url: 'https://example.org', type: 'web', quote: '网页' }] })
+  addSources(s, {
+    query: 'b',
+    sources: [{ url: 'https://example.org', type: 'web', quote: '网页' }],
+  })
   assert.equal(s.refs.length, 1)
   const result = preview(s, ['1', 's1', 's3'], { chars: 500 }).results
   assert.equal(result[1].text, quote)
@@ -169,31 +133,21 @@ test('workers are bounded, return in input order and stop on a shared block', as
   )
   assert.deepEqual(visited, [1, 2])
 })
-test('skim uses a search tab only once and never treats HTML as cached full detail', async () => {
+test('skim projects local passages once per ID and preserves the rendered detail', async () => {
   const s = setup()
-  s.tabs.search = 'p1'
-  let requests = 0
-  const p = {
-    url: () => home + '/search_result',
-    evaluate: () => [url, '', false],
-    fetch: () => {
-      requests++
-      return response('甲'.repeat(200))
-    },
-  }
-  const task = { tabs: () => [{ label: 'p1', openedBy: 'agent' }], page: () => p }
+  s.cache[id] = { note: { id, desc: '甲'.repeat(200) } }
   const req = { mode: 'skim', inputs: ['1', id, url], opts: { jobs: 2, chars: 10 } }
-  const r = await execute(task, s, req, { cache_hits: 0 })
-  assert.equal(r.results[0].via, 'html')
+  const stats = { cache_hits: 0 }
+  const r = await execute(null, s, req, stats)
+  assert.equal(r.results.length, 1)
+  assert.equal(r.results[0].via, 'cache')
   assert.equal(r.results[0].text.length, 10)
-  assert.equal(requests, 1)
-  assert.equal(s.cache[id].skim.desc.length, 200)
-  assert.ok(!s.cache[id].note)
+  assert.equal(stats.cache_hits, 1)
+  assert.equal(s.cache[id].note.desc.length, 200)
   req.opts.new = true
-  assert.deepEqual((await execute({}, s, req, { cache_hits: 0 })).results, [])
+  assert.deepEqual((await execute(null, s, req, stats)).results, [])
   req.opts.chars = 400
-  assert.equal((await execute({}, s, req, { cache_hits: 0 })).results[0].text.length, 200)
-  assert.equal(requests, 1)
+  assert.equal((await execute(null, s, req, stats)).results[0].text.length, 200)
 })
 test('preview runs with no browser or account even when command invoked from another directory', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'xhs-offline-'))
@@ -248,43 +202,18 @@ test('benchmark compares matching references and distinguishes truncation from m
   assert.throws(() => compare(base, { ...next, session: 'different' }))
 })
 
-test('a blocked response never falls back to a rendered page or dispatches the rest of the queue', async () => {
-  const s = setup()
-  for (const c of ['b', 'c', 'd']) {
-    const id = c.repeat(24)
-    remember(s, { id, url: home + '/explore/' + id }, 'query')
-  }
-  s.tabs.search = 'p1'
-  let calls = 0
-  const p = {
-    url: () => home + '/search_result',
-    evaluate: () => [url, '', false],
-    fetch: async (url) => {
-      calls++
-      if (calls === 1) return response('x', { status: 429 })
-      await new Promise((r) => setImmediate(r))
-      return response('x', { body: '<html></html>', url })
-    },
-  }
-  const task = {
-    tabs: () => [{ label: 'p1', openedBy: 'agent' }],
-    page: () => p,
-    newPage: () => assert.fail('no fallback'),
-  }
-  const req = { mode: 'skim', inputs: ['1', '2', '3', '4'], opts: { jobs: 2, chars: 20 } }
-  await assert.rejects(execute(task, s, req, {}), (e) => e.blocked)
-  assert.equal(calls, 2)
-})
-
-test('auto mode renders an unverified page and keeps complete metadata separate from delivered body', async () => {
+test('a standalone link opens in a browser detail tab even when a search tab exists', async () => {
   const s = setup()
   s.tabs.search = 'p1'
   let urlNow = 'about:blank'
-  const p = {
-    url: () => home + '/search_result',
-    evaluate: () => [url, '', false],
-    fetch: () => response('x', { body: '<html></html>' }),
-  }
+  const p = new Proxy(
+    {},
+    {
+      get() {
+        assert.fail('unrelated search page touched')
+      },
+    },
+  )
   const detail = {
     label: 'p2',
     goto: async (u) => {
@@ -297,13 +226,17 @@ test('auto mode renders an unverified page and keeps complete metadata separate 
         ? { title: 'title', desc: 'full', media: [], pageUrl: url }
         : [url, '', false],
   }
-  const task = { tabs: () => [{ label: 'p1', openedBy: 'agent' }], page: () => p, newPage: () => detail }
+  const task = {
+    tabs: () => [{ label: 'p1', openedBy: 'agent' }],
+    page: () => p,
+    newPage: () => detail,
+  }
   const stats = { navigations: 0, navigation_ms: 0, cache_hits: 0 }
   const req = { mode: 'skim', inputs: ['1'], opts: { jobs: 1, chars: 20 } }
   const result = await execute(task, s, req, stats)
   assert.equal(result.results[0].via, 'page')
   assert.equal(result.results[0].text, 'full')
-  assert.equal(stats.html_misses, 1)
+  assert.equal(urlNow, url)
   assert.equal(stats.navigations, 1)
   const extra = await execute({}, s, { ...req, mode: 'read', opts: { new: true } }, stats)
   assert.equal(extra.bodyOmitted, true)

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { resolveInput } from './catalog.mjs'
 import { download, imageDir, digest } from './downloads.mjs'
 import { imagesFor } from './records.mjs'
-import { skim, fetchPage } from './skim.mjs'
+import { read } from './read.mjs'
 import { check } from './shared.mjs'
 
 // Run in a private JS world on an existing task tab. Never put pixels in the page DOM.
@@ -125,8 +125,7 @@ export async function visual(ctx, inputs, mode) {
   })
   const items = [],
     errors = []
-  let fetchTab,
-    remaining = false
+  let remaining = false
   for (const { ref, index, id } of requests) {
     if (covers) {
       items.push({ label: String(ref), image: { url: state.assets?.[id]?.cover } })
@@ -138,14 +137,11 @@ export async function visual(ctx, inputs, mode) {
         remaining = true
         break
       }
-      if (fetchTab === undefined) fetchTab = await fetchPage(ctx.task, state)
       try {
-        await skim({ ...ctx, fetchPage: fetchTab, opts: { ...opts, chars: 1 } }, id)
-        if (!imagesFor(state, id).length && !state.cache[id]?.note) {
-          await skim({ ...ctx, opts: { ...opts, chars: 1, refresh: true, transport: 'page' } }, id)
-        }
+        await read(ctx, id, 'note')
       } catch (e) {
-        if (e.blocked || !/^(落地页|正文未|页面等待超时)/.test(e.message)) throw e
+        if (e.blocked || (!e.cardMissing && !/^(落地页|正文未|页面等待超时)/.test(e.message)))
+          throw e
         errors.push({ ref, error: e.message })
         continue
       }

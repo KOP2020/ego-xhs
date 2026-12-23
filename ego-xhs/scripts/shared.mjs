@@ -26,42 +26,82 @@ export function target(raw, user = false) {
     throw Error('不支持这个小红书网址')
   return u.href
 }
-export function access(url, text, dialog) {
-  const u = new URL(url)
-  if (u.origin !== home) return '离开了小红书网页'
-  if (
-    /website-login\/error|error_code=3000/i.test(url) ||
-    /访问频次异常|请求太频繁|访问链接异常|访问过于频繁|安全限制/.test(text)
-  )
-    return '访问受限，请停止操作'
-  if (
-    dialog ||
-    /captcha|\/login\b/i.test(u.pathname) ||
-    /请完成验证|安全验证|登录后查看搜索结果|扫码登录|登录后查看|人机验证/.test(text)
-  )
-    return '需要登录或验证'
+const messages = {
+  access_restricted: '访问受限，请停止操作',
+  rate_limited: '请求频率受限，请停止操作',
+  login_required: '需要登录',
+  verification_required: '需要安全验证',
+  forbidden: '请求被拒绝，请停止操作',
+  unexpected_origin: '离开了小红书网页',
 }
+
+export function access(url, text = '', dialog = false, status) {
+  const u = url && new URL(url)
+  // Never return the original URL, free-form error message or page text.
+  const raw = u?.searchParams.get('error_code')
+  const code = /^\d{1,9}$/.test(raw) ? raw : undefined
+  const result = (kind, source) => ({ kind, source, code, http_status: status })
+  if (u && u.origin !== home) return result('unexpected_origin', 'url')
+  if (code?.startsWith('3000') || /\/website-login\/error\b/i.test(u?.pathname))
+    return result('access_restricted', 'url')
+  if (status === 429) return result('rate_limited', 'http')
+  if (status === 403) return result('forbidden', 'http')
+  if (status === 401) return result('login_required', 'http')
+  if (/captcha/i.test(u?.pathname)) return result('verification_required', 'url')
+  if (/\/login\b/i.test(u?.pathname)) return result('login_required', 'url')
+  if (/访问频次异常|请求太频繁|访问过于频繁/.test(text)) return result('rate_limited', 'prompt')
+  if (/访问链接异常|安全限制|检测到异常访问|本次访问已被限制/.test(text))
+    return result('access_restricted', 'prompt')
+  if (dialog === 'captcha' || /请完成验证|安全验证|人机验证/.test(text))
+    return result('verification_required', 'prompt')
+  if (dialog || /登录后查看|扫码登录|请先登录/.test(text)) return result('login_required', 'prompt')
+}
+
+export function enforceAccess(reason, transport) {
+  if (reason)
+    throw Object.assign(Error(messages[reason.kind]), {
+      blocked: true,
+      access: { ...reason, transport },
+    })
+}
+
 export async function check(p) {
   const state = await p.evaluate(() => {
-    const wall = [
+    const dialogs = [
       ...document.querySelectorAll(
         '.login-modal,.login-container,[class*="captcha"],iframe[src*="captcha"],[role="dialog"]',
       ),
-    ].some(
+    ].filter(
       (e) =>
         e.getBoundingClientRect().width > 0 &&
-        (/登录|请完成验证|安全验证|扫码/.test(e.innerText) ||
+        (/登录|请完成验证|安全验证|人机验证|扫码/.test(e.innerText) ||
           e.matches('iframe[src*="captcha"],[class*="captcha"]')),
     )
+    const wall = dialogs.some(
+      (e) =>
+        e.matches('iframe[src*="captcha"],[class*="captcha"]') ||
+        /请完成验证|安全验证|人机验证/.test(e.innerText),
+    )
+      ? 'captcha'
+      : dialogs.length > 0
     const text = document.querySelector('#noteContainer,.round-item,section.note-item')
-      ? [...document.querySelectorAll('[role="alert"],.error-page,.toast,.verify-container')]
+      ? [
+          ...document.querySelectorAll(
+            '[role="alert"],[role="dialog"],.error-page,.toast,.verify-container',
+          ),
+        ]
+          .filter(
+            (e) =>
+              !e.matches('[role="dialog"]') ||
+              (e.getBoundingClientRect().width > 0 &&
+                !e.querySelector('#noteContainer,section.note-item')),
+          )
           .map((e) => e.innerText)
           .join(' ')
       : document.body.innerText
     return [location.href, text.slice(0, 800) + ' ' + text.slice(-1600), wall]
   })
-  const reason = access(...state)
-  if (reason) throw Object.assign(Error(reason), { blocked: true })
+  enforceAccess(access(...state), 'page')
 }
 export async function wait(p, fn, arg, ms = 10000, optional = false) {
   try {

@@ -209,6 +209,26 @@ function searchCounts(info, metricCount) {
   }
 }
 
+// The results can scroll inside a panel or in the document itself.
+export function searchScroll(top = null) {
+  const card = document.querySelector('section a.cover,section a[href*="/search_result/"]')
+  let area = card?.parentElement
+  while (area) {
+    if (
+      area.scrollHeight > area.clientHeight &&
+      /^(auto|scroll|overlay)$/.test(getComputedStyle(area).overflowY)
+    )
+      break
+    area = area.parentElement
+  }
+  area ??= document.scrollingElement
+  if (top === null) return area?.scrollTop || 0
+  if (!area || area.scrollTop === top) return false
+  const before = area.scrollTop
+  area.scrollTo({ top, behavior: 'instant' })
+  return before !== area.scrollTop
+}
+
 function extractSearchRows(webHost) {
   const normalizeUrl = (href) => {
     if (!href) return ''
@@ -236,6 +256,7 @@ function extractSearchRows(webHost) {
   }
   const results = []
   const seen = new Set()
+  const scrollTop = searchScroll()
   // Note containers: legacy `section.note-item` first, fallback to any
   // `<section>` wrapping a search-result/explore link (#1506 reports the
   // class being dropped on some xhs renders).
@@ -299,6 +320,7 @@ function extractSearchRows(webHost) {
     const image = detailLinkEl?.querySelector('img')
     const cover = mediaUrl(image?.currentSrc) || mediaUrl(image?.src) || mediaUrl(image?.dataset?.src)
     results.push({
+      ...(scrollTop > 0 ? { scrollTop } : {}),
       ...(cover ? { cover } : {}),
       title,
       ...(snippet && snippet !== title ? { snippet } : {}),
@@ -318,6 +340,7 @@ function extractSearchRows(webHost) {
   return results
 }
 const SEARCH_CARD_HELPERS_JS = `
+    const searchScroll = ${searchScroll};
     const mediaUrl = ${mediaUrl};
     const searchCounts = info => (${searchCounts})(info, ${metricCount});
     const stripXhsAuthorDateSuffix = ${stripXhsAuthorDateSuffix};

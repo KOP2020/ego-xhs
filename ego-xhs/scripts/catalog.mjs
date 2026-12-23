@@ -5,6 +5,19 @@ export function catalog(state) {
   state.collection ??= {}
   state.refs ??= Object.keys(state.collection)
   state.sources ??= []
+  // Keep body-only entries from existing sessions available for offline reading.
+  for (const [id, entry] of Object.entries(state.cache || {})) {
+    if (!entry.skim) continue
+    if (!entry.note) {
+      const { pictures, ...body } = entry.skim
+      ;(state.archive ??= {})[id] = { ...body, id }
+      if (pictures) {
+        const assets = ((state.assets ??= {})[id] ??= {})
+        assets.pictures ??= pictures
+      }
+    }
+    delete entry.skim
+  }
   state.refs.forEach((id, i) => {
     state.collection[id].ref = i + 1
   })
@@ -118,7 +131,7 @@ export function preview(state, inputs, opts) {
     const row = state.collection[id]
     if (!row) throw Error('当前会话没有这个笔记')
     const cached = state.cache[id]
-    const body = cached?.note?.desc || cached?.skim?.desc || state.archive?.[id]?.desc
+    const body = cached?.note?.desc || state.archive?.[id]?.desc
     const sources = state.sources.filter((s) => s.id === id && s.quote)
     const candidates = [
       { via: 'cache', text: body },
@@ -157,9 +170,11 @@ export function compact(data) {
         (Array.isArray(value) && !value.length && !['results', 'sources'].includes(key))
       )
         return undefined
-      if (['author_url', 'authorHrefRaw', 'cover', 'tags', 'location'].includes(key)) return undefined
+      if (['author_url', 'authorHrefRaw', 'cover', 'tags', 'location'].includes(key))
+        return undefined
       if (key === 'media') return value.length
-      if (key === 'url' && value.startsWith('https://www.xiaohongshu.com/')) return value.split('?')[0]
+      if (key === 'url' && value.startsWith('https://www.xiaohongshu.com/'))
+        return value.split('?')[0]
       return value
     }),
   )

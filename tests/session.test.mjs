@@ -19,7 +19,7 @@ import { execute } from '../ego-xhs/scripts/runner.mjs'
 import { remember, addSources, preview } from '../ego-xhs/scripts/catalog.mjs'
 import { corpus, recordRun, sessionStats } from '../ego-xhs/scripts/records.mjs'
 import { cacheEntry } from '../ego-xhs/scripts/read.mjs'
-import { htmlNote } from '../ego-xhs/scripts/skim.mjs'
+import { metadata, pictures } from '../ego-xhs/scripts/extract.mjs'
 import { resolveSearchFilters } from '../ego-xhs/scripts/filters.mjs'
 import { download } from '../ego-xhs/scripts/downloads.mjs'
 import { visual } from '../ego-xhs/scripts/visual.mjs'
@@ -34,7 +34,13 @@ const cli = fileURLToPath(new URL('../ego-xhs/scripts/xhs.mjs', import.meta.url)
 const session = randomUUID()
 const time = 1700000000000
 function setup() {
-  const s = { cache: {}, tabs: {}, aliases: {}, links: {}, sent: { notes: {}, comments: {}, cards: {} } }
+  const s = {
+    cache: {},
+    tabs: {},
+    aliases: {},
+    links: {},
+    sent: { notes: {}, comments: {}, cards: {} },
+  }
   remember(
     s,
     {
@@ -67,12 +73,7 @@ function fixtureNote() {
       { urlDefault: image },
     ],
   }
-  const initial = { note: { noteDetailMap: { [id]: { note } } } }
-  const body =
-    '<div id="noteContainer"><div id="detail-desc">full</div></div><script>window.__INITIAL_STATE__=' +
-    JSON.stringify(initial) +
-    '</script>'
-  return htmlNote({ status: 200, ok: true, body, url }, id)
+  return { id, desc: note.desc, ...metadata(note), pictures: pictures(note) }
 }
 function discussion() {
   return {
@@ -91,13 +92,13 @@ function discussion() {
     retrieved_at: new Date(time + 3000).toISOString(),
   }
 }
-test('HTML metadata and ordered images are available without a download', async () => {
+test('Note metadata and ordered images are available without a download', async () => {
   const s = setup(),
     note = fixtureNote()
   assert.equal(note.published_at, new Date(time).toISOString())
   assert.equal(note.updated_at, new Date(time + 1000).toISOString())
   remember(s, { ...note, url }, '原帖')
-  cacheEntry(s, id, { skim: note, threads: {} })
+  cacheEntry(s, id, { note, threads: {} })
   const r = await execute(
     null,
     s,
@@ -173,7 +174,7 @@ test('JSONL is read-only, excludes private fields and keeps distinct source exce
 test('archive keeps full text and observed discussion after refresh and detail eviction', async () => {
   const s = setup()
   cacheEntry(s, id, { note: { id, desc: 'old' }, threads: { overview: discussion() } })
-  cacheEntry(s, id, { skim: { id, desc: 'fresh' }, threads: {} })
+  cacheEntry(s, id, { note: { id, desc: 'fresh' }, threads: {} })
   for (let i = 0; i < 60; i++) cacheEntry(s, 'other' + i, { threads: {} })
   assert.equal(Object.keys(s.cache).length, 60)
   assert.equal(s.cache[id], undefined)
@@ -207,7 +208,12 @@ test('overview does not mark cached replies delivered, and matches retain contex
     }
   }
   const run = (inputs, opts) =>
-    execute(null, state, { mode: 'comments', inputs, opts: { limit: 5, ...opts } }, { cache_hits: 0 })
+    execute(
+      null,
+      state,
+      { mode: 'comments', inputs, opts: { limit: 5, ...opts } },
+      { cache_hits: 0 },
+    )
   const roots = await run(['1', '2'], { threads: true })
   assert.deepEqual(
     roots.results.map((r) => [r.ref, r.results.length, r.cachedReplies]),
@@ -263,12 +269,14 @@ test('prior search pagination uses its own cursor without switching the live tab
 })
 test('cumulative command costs are distinct from per-session unique coverage', () => {
   const s = setup()
-  recordRun(s, 'skim', { navigations: 1, fetches: 3, elapsed_ms: 30 }, {})
+  recordRun(s, 'skim', { navigations: 1, card_clicks: 3, card_restores: 1, elapsed_ms: 30 }, {})
   recordRun(s, 'gallery', { image_bytes: 24, image_downloads: 1, elapsed_ms: 4 }, {})
   recordRun(s, 'gallery', { image_cache_hits: 1, elapsed_ms: 5 }, { error: 'error' })
   const { totals, available } = sessionStats(s)
   assert.equal(totals.elapsed_ms, 39)
   assert.equal(totals.errors, 1)
+  assert.equal(totals.card_clicks, 3)
+  assert.equal(totals.card_restores, 1)
   assert.equal(totals.commands.gallery, 2)
   assert.equal(totals.image_cache_hits, 1)
   assert.equal(totals.image_downloads, 1)
@@ -308,6 +316,7 @@ test('disk cache reuses a file ID across signed variants but never trusts a redi
   assert.equal(ctx.stats.image_cache_hits, 1)
   assert.equal(ctx.stats.image_bytes, 4)
   await assert.rejects(download(ctx, dir, { url: 'https://xhscdn.com.example.com/', fileId }))
+  await assert.rejects(download(ctx, dir, { url: signed }), /图片地址/)
   assert.equal(calls, 1)
 })
 test('image access restriction aborts a sheet immediately', async (t) => {
@@ -364,7 +373,13 @@ test('sheet reuses a loaded cover, skips missing media, and never navigates', as
       rendered.push(opts.expression)
       return {
         result: {
-          value: { jpeg: 'ZGF0YQ==', width: 344, height: 410, source_width: 150, source_height: 400 },
+          value: {
+            jpeg: 'ZGF0YQ==',
+            width: 344,
+            height: 410,
+            source_width: 150,
+            source_height: 400,
+          },
         },
       }
     },
@@ -388,7 +403,11 @@ test('sheet reuses a loaded cover, skips missing media, and never navigates', as
   assert.equal(repeat.path, sheet.path)
   assert.equal(ctx.stats.image_cache_hits, 1)
   state.assets[id].pictures = [{ url: image }, { url: image }]
-  const gallery = await visual({ ...ctx, opts: { session, offset: 1, limit: 1 } }, ['1', '2'], 'gallery')
+  const gallery = await visual(
+    { ...ctx, opts: { session, offset: 1, limit: 1 } },
+    ['1', '2'],
+    'gallery',
+  )
   assert.equal(gallery.items[0].label, '1.2')
   assert.equal(gallery.next_offset, 2)
   assert.equal(gallery.total, null)
@@ -418,4 +437,22 @@ test('crop uses source pixels, enforces bounds and scales the long side', async 
   assert.match((await draw([700, 200, 150, 100])).error, /超出/)
   assert.equal(draws.length, 1)
   assert.equal(closed, 2)
+})
+
+test('body-only sessions keep text and ordered images offline without claiming full details', async () => {
+  const s = setup()
+  s.cache[id] = { skim: { id, desc: 'original', pictures: [{ url: image }] }, threads: {} }
+  const summary = await execute(null, s, { mode: 'corpus', inputs: ['1'], opts: {} }, {})
+  assert.equal(summary.records[0].text, 'original')
+  assert.equal(summary.records[1].available, true)
+  assert.equal(s.cache[id].note, undefined)
+  assert.equal(s.cache[id].skim, undefined)
+  const d = await execute(
+    null,
+    s,
+    { mode: 'skim', inputs: ['1'], opts: { chars: 20 } },
+    { cache_hits: 0 },
+  )
+  assert.equal(d.results[0].text, 'original')
+  assert.equal(d.results[0].via, 'cache')
 })

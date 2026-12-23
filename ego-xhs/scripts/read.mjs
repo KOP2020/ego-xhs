@@ -2,6 +2,7 @@ import { commentOptions, endOfComments, projectDiscussion } from './comment-page
 import { NOTE_EXTRACT_JS, mediaUrl } from './extract.mjs'
 import { noteId, check, navigate, target, wait } from './shared.mjs'
 import { comments, observedComments } from './comments.mjs'
+import { searchCardId, withSearchCard } from './click.mjs'
 import { images } from './downloads.mjs'
 
 export function cacheEntry(state, id, entry) {
@@ -14,7 +15,7 @@ export function cacheEntry(state, id, entry) {
   if (keys.length > 60) {
     const key = keys[0],
       evicted = state.cache[key]
-    const note = evicted.note || evicted.skim
+    const note = evicted.note
     if (note) {
       const { media, cover, pictures, ...body } = note
       ;(state.archive ??= {})[key] = { ...body, mediaCount: note.mediaCount ?? media?.length }
@@ -31,10 +32,36 @@ function keepComments(state, id, entry) {
   if (results.length) (state.discussions ??= {})[id] = { results }
 }
 
+async function renderedNote(ctx, p, id, landed) {
+  // A search card can populate the detail shell before the note body arrives.
+  // Image-only notes may never have any text.
+  await wait(
+    p,
+    () =>
+      !!document
+        .querySelector(
+          '#noteContainer #detail-desc, #noteContainer .desc, #noteContainer .note-text',
+        )
+        ?.textContent.trim(),
+    null,
+    3000,
+    true,
+  )
+  await check(p)
+  const x = await p.evaluate(NOTE_EXTRACT_JS)
+  if (noteId(x.pageUrl) !== id) throw Error('读取中页面发生变化')
+  if (!x.title && !x.desc && !x.media.length) throw Error('正文未成功加载')
+  const { securityBlock, loginWall, notFound, likesPresent, pictures, ...fields } = x
+  const note = { id, retrieved_at: new Date().toISOString(), ...fields, cover: mediaUrl(x.cover) }
+  ctx.remember({ ...note, pictures, url: landed }, '原帖')
+  return note
+}
+
 export async function read(ctx, input, mode) {
   const { state } = ctx
   let url = target(state.links[input] || state.aliases[input] || input)
-  if (ctx.opts.refresh && state.aliases[input]) url = target(input)
+  const card = searchCardId(state, input)
+  if (!card && ctx.opts.refresh && state.aliases[input]) url = target(input)
   let id = noteId(url)
   const opts = commentOptions(state, id, ctx.opts)
   const page = state.commentPages?.[id]
@@ -62,44 +89,45 @@ export async function read(ctx, input, mode) {
       discussion = { ...other, scope: opts.threads ? 'threads' : undefined }
   }
   if (opts.refresh || !note || (wanted && !discussion)) {
-    const p = await ctx.page(ctx.detailRole || 'detail')
-    const current = await p.url()
-    if (current.startsWith('https:')) await check(p)
-    if (!id || opts.refresh || id !== noteId(current)) await navigate(ctx, p, url)
-    else {
-      ctx.stats.tab_hits++
-    }
-    await wait(
-      p,
-      () => !!document.querySelector('#noteContainer .interact-container .count'),
-      null,
-      12000,
-    )
-    await check(p)
-    const landed = await p.url(),
-      actual = noteId(landed)
-    if (!actual || (id && actual !== id)) throw Error('落地页与请求笔记不符')
-    id = actual
-
-    if (url.startsWith('https://xhslink.com/')) state.aliases[input] = landed
-    if (!note || opts.refresh) {
-      const x = await p.evaluate(NOTE_EXTRACT_JS)
-      if (noteId(x.pageUrl) !== id) throw Error('读取中页面发生变化')
-      if (!x.title && !x.desc && !x.media.length) throw Error('正文未成功加载')
-      const { securityBlock, loginWall, notFound, likesPresent, pictures, ...fields } = x
-      note = { id, retrieved_at: new Date().toISOString(), ...fields, cover: mediaUrl(x.cover) }
-      ctx.remember({ ...note, pictures, url: landed }, '原帖')
-    }
-    if (!cached || opts.refresh) cached = { threads: {} }
-    cached.note = note
-    if (wanted) {
-      discussion = await comments(p, opts, {
-        exclude: opts.more ? page.ids : undefined,
-        knownThread: !!opts['expand-thread'] && page?.ids.includes(opts['expand-thread']),
-      })
+    const consume = async (p) => {
+      await wait(
+        p,
+        () => !!document.querySelector('#noteContainer .interact-container .count'),
+        null,
+        12000,
+      )
       await check(p)
-      if (noteId(await p.url()) !== id) throw Error('评论加载期间笔记已改变')
-      cached.threads[key] = discussion
+      const landed = await p.url(),
+        actual = noteId(landed)
+      if (!actual || (id && actual !== id)) throw Error('落地页与请求笔记不符')
+      id = actual
+
+      if (!card && url.startsWith('https://xhslink.com/')) state.aliases[input] = landed
+      if (!note || opts.refresh) {
+        note = await renderedNote(ctx, p, id, card ? state.links[id] : landed)
+      }
+      if (!cached || opts.refresh) cached = { threads: {} }
+      cached.note = note
+      if (wanted) {
+        discussion = await comments(p, opts, {
+          exclude: opts.more ? page.ids : undefined,
+          knownThread: !!opts['expand-thread'] && page?.ids.includes(opts['expand-thread']),
+        })
+        await check(p)
+        if (noteId(await p.url()) !== id) throw Error('评论加载期间笔记已改变')
+        cached.threads[key] = discussion
+      }
+    }
+    if (card) await withSearchCard(ctx, card, consume)
+    else {
+      const p = await ctx.page(ctx.detailRole || 'detail')
+      const current = await p.url()
+      if (current.startsWith('https:')) await check(p)
+      if (!id || opts.refresh || id !== noteId(current)) await navigate(ctx, p, url)
+      else {
+        ctx.stats.tab_hits++
+      }
+      await consume(p)
     }
     cacheEntry(state, id, cached)
   } else ctx.stats.cache_hits++

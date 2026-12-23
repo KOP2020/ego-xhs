@@ -1,8 +1,8 @@
 import { trackPage, briefComments } from './comment-pages.mjs'
 import { inputsFor } from './catalog.mjs'
 import { read } from './read.mjs'
-import { skim, fetchPage } from './skim.mjs'
-import { noteId } from './shared.mjs'
+import { skim } from './skim.mjs'
+import { searchCardId } from './click.mjs'
 
 // Each worker owns one detail tab. Stop assigning work on the first fatal error,
 // drain in-flight calls before handing off, and keep output in request order.
@@ -19,11 +19,15 @@ export async function orderedPool(items, width, operation) {
       try {
         results[i] = await operation(items[i], index, i, check)
       } catch (e) {
-        if (!failure || e.blocked) failure = e
+        if (!failure || (e.blocked && !failure.blocked)) failure = e
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(width, items.length) }, (_, i) => worker(i)))
+  if (failure?.blocked) {
+    failure.completed = results.filter(Boolean)
+    failure.unstarted = items.length - next
+  }
   check()
   return results
 }
@@ -68,18 +72,10 @@ function project(state, row, mode, opts) {
 export async function batch(ctx, inputs, mode) {
   const { state, opts, stats, task } = ctx
   const items = inputsFor(state, inputs)
-  const jobs = Math.min(items.length, opts.jobs ?? 1)
+  // Only one detail panel can be active on the shared search page.
+  const cards = items.map((input) => searchCardId(state, input))
+  const jobs = cards.some(Boolean) ? 1 : Math.min(items.length, opts.jobs ?? 1)
   stats.jobs = jobs
-  let fetchTab
-  if (
-    mode === 'skim' &&
-    opts.transport !== 'page' &&
-    items.some((x) => {
-      const id = noteId(state.links[x] || x)
-      return id && (opts.refresh || (!state.cache[id] && !state.archive?.[id]))
-    })
-  )
-    fetchTab = await fetchPage(task, state)
 
   const extra = new Map()
   const op = async (input, index, i, guard) => {
@@ -87,7 +83,6 @@ export async function batch(ctx, inputs, mode) {
     const worker = {
       ...ctx,
       detailRole: role,
-      fetchPage: fetchTab,
       async page(name) {
         guard()
         const p = await ctx.page(name, guard)
@@ -111,18 +106,24 @@ export async function batch(ctx, inputs, mode) {
       if (
         e.blocked ||
         items.length === 1 ||
-        !/^(落地页|正文未|所选配图|页面等待超时|请先读取这篇笔记)/.test(e.message)
+        (cards[i] && !e.cardMissing) ||
+        !/^(搜索卡片|落地页|正文未|所选配图|页面等待超时|请先读取这篇笔记)/.test(e.message)
       )
         throw e
-      return { error: e.message, inputIndex: i }
+      return { error: e.message, inputIndex: i, ...(e.cardMissing ? { ref: e.ref } : {}) }
     }
   }
-  let rows
+  let rows, failure
   try {
     rows = await orderedPool(items, jobs, op)
   } catch (e) {
-    if (!e.blocked && !/user_control|EGO_TASK/.test(e.message)) await closeExtras()
-    throw e
+    if (!e.blocked) {
+      if (!/user_control|EGO_TASK/.test(e.message)) await closeExtras()
+      throw e
+    }
+    failure = e
+    rows = e.completed
+    delete e.completed
   }
   async function closeExtras() {
     for (const [name, p] of extra) {
@@ -130,7 +131,7 @@ export async function batch(ctx, inputs, mode) {
       delete state.tabs[name]
     }
   }
-  await closeExtras()
+  if (!failure) await closeExtras()
   const seen = new Set()
   const results = []
   for (const row of rows) {
@@ -143,6 +144,10 @@ export async function batch(ctx, inputs, mode) {
   if (mode === 'skim') {
     stats.texts = rows.filter((r) => r.text).length
     stats.truncated = rows.filter((r) => r.truncated).length
+  }
+  if (failure) {
+    failure.partial = { results, requested: items.length, unstarted: failure.unstarted }
+    throw failure
   }
   if (mode !== 'skim' && inputs.length === 1 && results.length === 1) return results[0]
   return { results }

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, writeFile, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { check } from './shared.mjs'
+import { check, access, enforceAccess, notePath } from './shared.mjs'
 import { mediaUrl } from './extract.mjs'
 
 export const digest = (value) => createHash('sha256').update(value).digest('hex')
@@ -50,30 +50,47 @@ async function loadedCover(ctx, url) {
     return { data: Buffer.from(content, 'base64'), ext }
 }
 
-export async function download(ctx, dir, image, cover = false) {
+function imageSource(image, cover) {
   const trusted = mediaUrl(image?.url)
-  if (!trusted) throw Error('缺少可用图片地址')
+  if (!trusted) return
   const url = new URL(trusted)
+  if (notePath.test(url.pathname)) return
   url.protocol = 'https:'
-  // Signed paths and JPEG/WebP variants may change between HTML and rendered detail.
+  // A single image can have multiple signed URLs and renderings.
   // Search covers have their own (usually smaller) rendition.
   const key = digest(
     image.fileId && !cover ? JSON.stringify([image.fileId, image.width, image.height]) : url.href,
   )
-  const cache = (ctx.state.downloads ??= {})
-  const cached = cache[key]
-  if (cached && /^(jpeg|png|webp|avif|gif)$/.test(cached)) {
-    const path = join(dir, key + '.' + cached)
-    if (await stat(path).catch(() => null)) {
-      ctx.stats.image_cache_hits = (ctx.stats.image_cache_hits || 0) + 1
-      return path
-    }
+  return { key, url }
+}
+
+async function lookup(state, dir, key) {
+  const ext = state.downloads?.[key]
+  if (!/^(jpeg|png|webp|avif|gif)$/.test(ext)) return
+  const path = join(dir, key + '.' + ext)
+  const info = await lstat(path).catch(() => null)
+  if (info?.isFile() && info.size) return path
+}
+
+export function cachedImage(state, dir, image) {
+  const source = imageSource(image, false)
+  if (source) return lookup(state, dir, source.key)
+}
+
+export async function download(ctx, dir, image, cover = false) {
+  const source = imageSource(image, cover)
+  if (!source) throw Error('缺少可用图片地址')
+  const { key, url } = source
+  const cached = await lookup(ctx.state, dir, key)
+  if (cached) {
+    ctx.stats.image_cache_hits = (ctx.stats.image_cache_hits || 0) + 1
+    return cached
   }
   const loaded = cover ? await loadedCover(ctx, url.href) : null
   const { data, ext } = loaded || (await fetchImage(url))
   const path = join(dir, key + '.' + ext)
   await writeFile(path, data, { mode: 0o600 })
-  cache[key] = ext
+  ;(ctx.state.downloads ??= {})[key] = ext
   if (loaded) ctx.stats.browser_image_hits = (ctx.stats.browser_image_hits || 0) + 1
   else {
     ctx.stats.image_downloads = (ctx.stats.image_downloads || 0) + 1
@@ -90,8 +107,7 @@ async function fetchImage(url) {
   }).catch(() => {
     throw Error('图片请求失败')
   })
-  if ([401, 403, 429].includes(res.status))
-    throw Object.assign(Error('图片访问受限，请停止操作'), { blocked: true })
+  enforceAccess(access(null, '', false, res.status), 'image')
   const ext = res.headers
     .get('content-type')
     ?.match(/^image\/(jpeg|png|webp|avif|gif)\b/i)?.[1]

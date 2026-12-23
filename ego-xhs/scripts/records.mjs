@@ -10,7 +10,7 @@ export function discussionFor(state, id) {
 
 export function imagesFor(state, id) {
   const entry = state.cache[id]
-  const images = state.assets?.[id]?.pictures ?? entry?.skim?.pictures
+  const images = state.assets?.[id]?.pictures
   if (images?.length) return images
   const media = entry?.note?.media?.filter((x) => x.type === 'image')
   if (media?.length) return media
@@ -23,7 +23,7 @@ function sourceUrl(raw) {
   if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) return
   return u.origin + u.pathname
 }
-function safeText(value) {
+export function safeText(value) {
   if (typeof value !== 'string') return
   return value
     .replace(/https?:\/\/[^\s<>"'，。！？【】\u3000-\u9fff]+/gi, (raw) => sourceUrl(raw) || '')
@@ -37,7 +37,7 @@ export function corpus(state, inputs) {
   for (const id of ids) {
     const row = state.collection[id]
     const entry = state.cache[id]
-    const note = entry?.note || entry?.skim || state.archive?.[id]
+    const note = entry?.note || state.archive?.[id]
     const common = { ref: row.ref, note_id: id, source_url: home + '/explore/' + id }
     const images = imagesFor(state, id)
     const comments = observedComments(discussionFor(state, id))
@@ -64,7 +64,11 @@ export function corpus(state, inputs) {
       updated_at: note?.updated_at,
       retrieved_at: note?.retrieved_at || (!note ? row.retrieved_at : undefined),
       via: row.via?.map(safeText),
-      ranks: row.ranks?.map(({ query, rank, filters }) => ({ query: safeText(query), rank, filters })),
+      ranks: row.ranks?.map(({ query, rank, filters }) => ({
+        query: safeText(query),
+        rank,
+        filters,
+      })),
       has_video: note?.hasVideo,
       cover_available: !!state.assets?.[id]?.cover,
       image_count: note || images.length ? images.length || note?.mediaCount || 0 : null,
@@ -121,26 +125,30 @@ export function corpus(state, inputs) {
   return { schema: 1, records }
 }
 
+const counters = [
+  'elapsed_ms',
+  'result_bytes',
+  'navigations',
+  'navigation_ms',
+  'cache_hits',
+  'tab_hits',
+  'card_clicks',
+  'card_restores',
+  'card_misses',
+  'search_reopens',
+  'truncated',
+  'image_downloads',
+  'image_bytes',
+  'browser_image_hits',
+  'image_cache_hits',
+  'images_rendered',
+]
+
 export function recordRun(state, mode, stats, result) {
   const totals = (state.totals ??= { commands: {}, errors: 0 })
   totals.commands[mode] = (totals.commands[mode] || 0) + 1
   if (result.error) totals.errors++
-  for (const key of [
-    'elapsed_ms',
-    'result_bytes',
-    'navigations',
-    'navigation_ms',
-    'cache_hits',
-    'tab_hits',
-    'fetches',
-    'html_misses',
-    'truncated',
-    'image_downloads',
-    'image_bytes',
-    'browser_image_hits',
-    'image_cache_hits',
-    'images_rendered',
-  ]) {
+  for (const key of counters) {
     totals[key] = (totals[key] || 0) + (stats[key] || 0)
   }
 }
@@ -152,12 +160,16 @@ export function sessionStats(state) {
     comments = 0,
     images = 0
   for (const id of state.refs) {
-    if (state.cache[id]?.note || state.cache[id]?.skim || state.archive?.[id]) loaded++
+    if (state.cache[id]?.note || state.archive?.[id]) loaded++
     comments += observedComments(discussionFor(state, id)).length
     images += imagesFor(state, id).length
   }
   return {
-    totals: state.totals || {},
+    totals: Object.fromEntries(
+      Object.entries(state.totals || {}).filter(
+        ([key]) => key === 'commands' || key === 'errors' || counters.includes(key),
+      ),
+    ),
     available: {
       notes: state.refs.length,
       details: loaded,

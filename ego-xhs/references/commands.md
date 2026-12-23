@@ -38,13 +38,22 @@
 | 命令 | 说明 |
 |---|---|
 | `preview REF [REF...]` | 仅读本地正文、点点摘录或卡片描述。via 为 cache、source、card 或 title。title 表示没有可预览的文字。可传点点来源编号直接查对应摘录。 |
-| `skim INPUT [INPUT...]` | 读取正文并缓存。via 为 html、page 或 cache。noText 表示未取得文字，mediaCount 只说明媒体数量。 |
+| `skim INPUT [INPUT...]` | 读取正文并缓存。via 为 click、page 或 cache。noText 表示未取得文字，mediaCount 只说明媒体数量。 |
 | `read INPUT [INPUT...]` | 获取渲染后的详情。加 `--comments` 读取一级评论，`--with-replies` 同时展开子回复。comments 为互动栏文字，discussion 才是评论数据。 |
 | `note INPUT` | 读取单篇详情。 |
 
 - preview、skim、read 每批最多接受 30 个输入。preview 默认返回 180 个字符，skim 默认 450 个。`--chars N` 设为 1–20000。`--focus TEXT` 在原文中做不区分大小写的字面匹配，优先返回首个匹配处的连续上下文。未命中时返回开头并标记 matched 为 false。truncated 为真时，start 和 length 是起点和全文字符数。用更大的窗口或 read 核实上下文。
-- skim 默认 `--transport auto`。优先复用缓存，有本会话搜索页时请求同站详情 HTML，核对页面、笔记 ID 和正文后提取。缺少可验证内容时改读渲染页。html 模式要求有可用搜索页和笔记链接，不回退。page 模式使用渲染页。对照测试时加 `--refresh` 跳过本地缓存。访问限制会中止队列。
-- `--jobs N` 为 1–3。skim 默认 2，read 和 comments 默认 1。渲染页按需分配，结束后关闭额外标签。结果保持输入顺序。多路并发共享账号，可能触发访问限制。
+- 读取正文、评论或配图时优先复用会话内已有的资料。需要打开搜索结果时，按笔记 ID 点击卡片，核对详情后返回列表。如果滚动后页面不再显示目标卡片，工具会回到收集它时的列表位置，再按 ID 查找。必要时重新打开来源搜索并应用原筛选条件。仍找不到时报告缺口。没有对应搜索记录的链接在浏览器详情页中打开。
+- `--jobs N` 为并发上限，范围 1–3，默认 1。涉及搜索卡片的批次共用一个搜索页，始终逐篇读取。单独提供多条链接时可使用多个详情标签。实际并发上限见 stats.jobs。
+
+## 访问中断
+
+遇到限制时停止分派新任务，等已发出的请求结束后交还窗口。命令退出码为 1。`handoff` 表示已交还窗口。`resume` 只接回窗口，不能确认网站已恢复。用户确认前仅用本地查询。
+
+- `access.kind` 区分 access_restricted（平台提示异常访问或限制）、rate_limited（频率限制）、login_required（登录）、verification_required（安全验证）、forbidden（拒绝请求）和 unexpected_origin（离开站点）。
+- `access.transport` 记录发生问题的方式，`source` 标明判断依据。`code` 仅保存平台返回的数字错误码，图片请求可用 `http_status` 查看返回状态。
+- 批量阅读返回 `partial: true` 时，`requested` 为去重后的输入数，`unstarted` 为未分派数，`results` 保留已完成的输出，仍应用 `--new` 和截断规则。用 `stats` 和 `corpus` 核对可用资料。交还期间也可用 `list`、`preview` 和 `comments --match`。
+
 ## 图片
 
 以下四个命令都需要 `--session UUID`。REF 是笔记编号，INDEX 是配图在原帖中的顺序，从 1 开始。按需把返回的本地文件交给 Agent 的看图工具。
@@ -52,14 +61,22 @@
 | 命令 | 输出 |
 |---|---|
 | `covers REF [...]` | 使用搜索卡片的封面，优先复用当前搜索页已加载的资源。标注 REF 和实际像素尺寸。缺少封面时不打开笔记。 |
-| `gallery REF [...]` | 按输入顺序拼接多篇笔记的配图，标注 REF.INDEX。复用泛读或详情中的配图信息。缺少时才获取 HTML 或打开详情页。 |
-| `images REF.INDEX [...] [--size N]` | 返回 `files`。省略尺寸时提供网页配图文件，指定尺寸时输出等比例缩放的 JPEG。 |
+| `gallery REF [...]` | 按输入顺序拼接多篇笔记的配图，标注 REF.INDEX。复用泛读或详情中的配图信息。缺少时才打开笔记。 |
+| `images REF.INDEX [...] [--size N] [--output-dir DIR]` | 返回 `files`。省略尺寸时提供网页配图文件，指定尺寸时输出等比例缩放的 JPEG。 |
 | `crop REF.INDEX --region X,Y,W,H [--size N]` | 用配图文件的原始像素坐标裁剪一张图，左上角为原点。先裁剪再缩放，越界时报告原图尺寸。 |
 
 - 总览输出 JPEG 路径 `path` 和 `items`。每次最多 30 个输入，总览每页默认 12 张。用 `--limit 1..12` 减少张数，续页沿用同一组输入并传 `--offset N`，N 取上次的 `next_offset`。后续笔记的配图数尚未获取时 `total` 为空。部分图片缺失时检查 `partial` 和 `errors`，可用图片保留原编号。
 - `--size N` 将长边设为 1–4096 像素。总览和缩放结果的 `source_width`、`source_height` 是实际解码尺寸，可能小于页面声明的宽高。裁剪用解码尺寸，不能直接套用总览坐标。
 - `read` 和 `note` 也支持 `--images INDEX[,INDEX...]` 或 `--images all`，单路执行。视频可查看 hasVideo、duration 和 cover。
-- 图片文件每张上限 24 MB。会话内按文件标识和尺寸复用，缺少标识时按地址复用。封面与正文图片可有不同尺寸。会话内的文件在 `finish` 时删除。一次性命令的图片保存在系统临时目录。搜索和泛读不会为看图额外下载或拼图，网页本身可能加载资源。
+- 图片文件每张上限 24 MB。会话内按文件标识和尺寸复用，缺少标识时按地址复用。封面与正文图片可有不同尺寸。会话缓存会在 `finish` 时删除，已导出的文件会保留。一次性命令的图片保存在系统临时目录。搜索和泛读不会为看图额外下载或拼图，网页本身可能加载资源。
+
+### 保存配图和来源
+
+用 `images REF.INDEX [...] --output-dir DIR` 把选中的配图保存到会话缓存以外的目录。相对路径以运行命令时的工作目录为准。缺少的目录会自动创建。每批使用单独目录，已有同名图片或 `manifest.json` 时停止导出，不覆盖原文件。
+
+- `files[].path` 是导出文件的绝对路径，`manifest` 是来源清单的绝对路径。与 `--size` 合用时保存缩放后的 JPEG。未要求缩放且所有选图均已缓存时，可完全离线导出，包括窗口已交还时。
+- `manifest.json` 包含 `schema: 1` 和按选择顺序排列的 `files`。每项记录相对文件名 `file`、笔记编号 `ref`、配图序号 `image_index`、笔记 ID `note_id`、不带访问参数的原帖链接 `source_url`、标题 `title` 和作者 `author`。缺失的标题或作者为 null。
+- 部分配图不可用时，清单仅列出成功导出的文件。检查命令返回的 `partial` 和 `errors`，按原图序号核对。
 
 ## 评论
 
@@ -109,7 +126,7 @@
 
 私有目录 `~/.cache/ego-xhs` 包含带访问参数的链接、各查询进度、点点来源和图片文件。最多保留近期 60 篇的完整详情缓存。较早的正文、已取得的评论和图片索引仍可在本会话内访问。结束时运行 `finish` 清理。不要分享缓存文件。
 
-每条命令的 stats.elapsed_ms 是命令内部耗时。fetches 为 HTML 请求数，navigations 为显式页面跳转数。fetch_ms、navigation_ms、wait_ms、evaluation_ms 为对应操作累计耗时，并发时可超过总耗时。cache_hits 表示缓存命中，tab_hits 表示详情页复用。texts、truncated 统计此次泛读中有文字和被截断的条数。local 为真表示整个命令只访问本地文件。
+每条命令的 stats.elapsed_ms 是命令内部耗时。card_clicks 为搜索卡片点击数，card_restores 为恢复列表位置后重新找到目标卡片的次数，card_misses 为未找到卡片的次数，search_reopens 为重新打开搜索的次数。navigations 为显式页面跳转数。navigation_ms、wait_ms、evaluation_ms 为对应操作累计耗时，并发时可超过总耗时。cache_hits 表示缓存命中，tab_hits 表示详情页复用。texts、truncated 统计此次泛读中有文字和被截断的条数。local 为真表示整个命令只访问本地文件。
 
 `stats --session UUID` 仅读取本地累计值。
 

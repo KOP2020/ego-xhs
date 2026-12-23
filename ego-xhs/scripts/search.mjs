@@ -43,6 +43,45 @@ async function submit(p, input) {
   await check(p)
   if (!matchesSearch(new URL(await p.url()), host, input)) throw Error('搜索词与页面不一致')
 }
+export async function openQuery(ctx, p, input, opts, filters = resolveSearchFilters(opts)) {
+  // The AI search layout can append a new query to the previous query's feed.
+  // A fresh document is necessary even when the title and keyword already match.
+  await navigate(ctx, p, home + '/explore')
+  await submit(p, input)
+  if (opts.sort || opts['note-type'] || opts['publish-time']) {
+    const status = await p.evaluate(buildApplySearchFiltersJs(filters, host, input))
+    await check(p)
+    if (status.status !== 'ok') throw Error('筛选未通过页面核验 ' + JSON.stringify(status))
+  }
+}
+
+// Limit a restored query to the part of the result list that contained the card.
+export async function advanceCards(p, rank = null) {
+  const before = await p.evaluate((rank) => {
+    const links = [
+      ...document.querySelectorAll('section a.cover,section a[href*="/search_result/"]'),
+    ]
+    if (rank && new Set(links.map((a) => a.pathname)).size >= rank) return
+    const last = links.at(-1)
+    if (!last?.pathname) return
+    const path = last.pathname
+    last.scrollIntoView({ block: 'end' })
+    return path
+  }, rank)
+  if (!before) return false
+  return wait(
+    p,
+    (last) => {
+      const links = document.querySelectorAll('section a.cover,section a[href*="/search_result/"]')
+      const tail = links[links.length - 1]?.pathname
+      return !!tail && tail !== last
+    },
+    before,
+    2800,
+    true,
+  )
+}
+
 export async function search(ctx, input, mode) {
   const { opts, state } = ctx
   const user = mode === 'user',
@@ -69,7 +108,7 @@ export async function search(ctx, input, mode) {
       }
       const ranked = user ? row : { ...row, ranks: [rank] }
       ctx.remember(ranked, user ? '作者主页' : input)
-      const { cover, ...card } = ranked
+      const { cover, scrollTop, ...card } = ranked
       return card
     })
     saved.sent = Math.max(saved.sent, offset + results.length)
@@ -94,15 +133,7 @@ export async function search(ctx, input, mode) {
         throw Error('落地页不是作者主页')
       await wait(p, () => !!document.querySelector('section.note-item a'))
     } else {
-      // The AI search layout can append a new query to the previous query's feed.
-      // A fresh document is necessary even when the title and keyword already match.
-      await navigate(ctx, p, home + '/explore')
-      await submit(p, input)
-      if (opts.sort || opts['note-type'] || opts['publish-time']) {
-        const status = await p.evaluate(buildApplySearchFiltersJs(filters, host, input))
-        await check(p)
-        if (status.status !== 'ok') throw Error('筛选未通过页面核验 ' + JSON.stringify(status))
-      }
+      await openQuery(ctx, p, input, opts, filters)
     }
   }
   const prior = same ? previous.rows : []
@@ -119,29 +150,7 @@ export async function search(ctx, input, mode) {
       })),
     ])
     if (suggest || rows.length >= offset + opts.limit || n === 5) break
-    const before = await p.evaluate(
-      () =>
-        [...document.querySelectorAll('section a.cover,section a[href*="/search_result/"]')].at(-1)
-          ?.pathname,
-    )
-    if (!before) break
-    await p.evaluate(() =>
-      [...document.querySelectorAll('section a.cover,section a[href*="/search_result/"]')]
-        .at(-1)
-        ?.scrollIntoView({ block: 'end' }),
-    )
-    if (
-      !(await wait(
-        p,
-        (last) =>
-          [...document.querySelectorAll('section a.cover,section a[href*="/search_result/"]')].at(-1)
-            ?.pathname !== last,
-        before,
-        2800,
-        true,
-      ))
-    )
-      break
+    if (!(await advanceCards(p))) break
   }
   const suggestions = user ? [] : await p.evaluate(buildSuggestExtractJs(input))
   if (!Array.isArray(suggestions)) throw Error('搜索结果页已改变')

@@ -38,6 +38,7 @@
 | 阅读原帖 | `read REF --compact --session UUID` |
 | 查看封面或配图总览 | `covers REF [...] --session UUID` 或 `gallery REF [...] --session UUID` |
 | 选图和缩放 | `images REF.INDEX [...] --size N --session UUID` |
+| 保存所选配图和来源 | `images REF.INDEX [...] --output-dir DIR --session UUID` |
 | 局部裁剪 | `crop REF.INDEX --region X,Y,W,H --session UUID` |
 | 批量浏览主楼与已显示的回复 | `comments REF [...] --brief --session UUID` |
 | 只看主楼 | `comments REF [...] --threads --brief --session UUID` |
@@ -50,7 +51,9 @@
 
 UUID 取自 start 返回的 session，REF 是笔记的 ref，INDEX 是从 1 开始的配图序号，THREAD 是评论简版返回的楼层编号，也可以用主楼原始 ID。一次性命令可直接使用完整笔记链接。具体选项见[命令说明](ego-xhs/references/commands.md)。
 
-遇到登录或验证提示时，先停下并在 ego lite 中处理，完成后用 `resume --session "$sid"` 接回任务。遇到访问限制时停止请求。
+读取搜索结果时，工具逐篇点开卡片，核对笔记 ID，读取所需内容后返回列表。单独提供的链接在浏览器详情页中打开。遇到访问限制时，工具会停止分派请求并交还窗口。可从 `access` 查看原因，从 `results` 查看已完成的内容。窗口交还期间仍可用 `corpus` 等本地命令。确认可以继续后再用 `resume --session "$sid"` 接回任务。
+
+需要在会话结束后使用配图时，用 `images --output-dir DIR` 保存所选文件。`manifest.json` 记录每张图对应的原帖链接、标题、作者和配图序号。每批选用独立目录，避免覆盖已有文件。
 
 ## 本地分析
 
