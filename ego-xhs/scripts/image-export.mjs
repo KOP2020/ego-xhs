@@ -13,7 +13,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { resolveInput } from './catalog.mjs'
 import { cachedImage } from './downloads.mjs'
 import { imagesFor, safeText } from './records.mjs'
-import { home } from './shared.mjs'
+import { noteUrl } from './shared.mjs'
 
 // Resolve relative paths in the CLI's working directory, outside the browser process.
 export function exportDirectory(value, cacheRoot) {
@@ -63,7 +63,7 @@ export function exportImages(dir, state, result) {
         ref,
         image_index: index,
         note_id: id,
-        source_url: home + '/explore/' + id,
+        source_url: noteUrl(id),
         title: safeText(note?.title || row.title) || null,
         author: safeText(note?.author || row.author) || null,
       })

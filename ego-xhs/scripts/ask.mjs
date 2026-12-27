@@ -1,6 +1,6 @@
 // OpenCLI ask.js @ 03f01ac95bee1a3d444377537507d8b763eb7f64 inspired the
 // citation schema and signed note links. Read the visible reply and source drawer.
-import { home, wait, navigate, check } from './shared.mjs'
+import { home, noteId, wait, navigate, check } from './shared.mjs'
 
 export function cleanSource(source) {
   const { link, type, title, author, quote, key } = source
@@ -22,9 +22,7 @@ export function cleanSource(source) {
     const id =
       u.protocol === 'xhsdiscover:' && u.hostname === 'item'
         ? u.pathname.match(/^\/([a-f0-9]{24})\/?$/i)?.[1]
-        : u.origin === home
-          ? u.pathname.match(/^\/(?:explore|search_result)\/([a-f0-9]{24})\/?$/i)?.[1]
-          : null
+        : noteId(u)
     if (!id) return out
     const url = new URL(home + '/explore/' + id)
     const token = u.searchParams.get('xsec_token') || u.searchParams.get('xsecToken')

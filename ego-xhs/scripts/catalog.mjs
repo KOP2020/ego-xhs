@@ -1,4 +1,4 @@
-import { noteId, target, mergeRanks } from './shared.mjs'
+import { noteId, noteUrl, sourceLink, target, mergeRanks } from './shared.mjs'
 
 // Short references are append-only within a session. Cache eviction never renumbers them.
 export function catalog(state) {
@@ -122,7 +122,7 @@ export function preview(state, inputs, opts) {
       const { quote, url, key, ...rest } = source
       return {
         ...rest,
-        ...(source.type === 'web' ? { url } : {}),
+        ...(source.type === 'web' ? { url: sourceLink(source) } : {}),
         via: quote ? 'source' : 'title',
         ...passage(quote || '', opts),
       }
@@ -155,7 +155,7 @@ export function preview(state, inputs, opts) {
 export function cards(state, rows, opts) {
   return rows.map((row) => {
     const { ref, ranks } = state.collection[row.id]
-    if (!opts.brief) return { ...row, ref }
+    if (!opts.brief) return { ...row, ref, url: noteUrl(row.id) }
     const { title, author, date, likes } = row
     return { ref, title, author, date, likes, ...(opts.ranks ? { ranks: row.ranks || ranks } : {}) }
   })

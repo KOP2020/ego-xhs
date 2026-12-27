@@ -1,6 +1,6 @@
 import { commentOptions, endOfComments, projectDiscussion } from './comment-pages.mjs'
 import { NOTE_EXTRACT_JS, mediaUrl } from './extract.mjs'
-import { noteId, check, navigate, target, wait } from './shared.mjs'
+import { noteId, noteUrl, check, navigate, target, wait } from './shared.mjs'
 import { comments, observedComments } from './comments.mjs'
 import { searchCardId, withSearchCard } from './click.mjs'
 import { images } from './downloads.mjs'
@@ -67,7 +67,7 @@ export async function read(ctx, input, mode) {
   const page = state.commentPages?.[id]
   if (opts.more && page.done) {
     ctx.stats.cache_hits++
-    return { id, pageUrl: state.cache[id]?.note?.pageUrl, ...endOfComments(page) }
+    return { id, pageUrl: noteUrl(id), ...endOfComments(page) }
   }
   const wanted = mode === 'comments' || !!opts.comments || !!opts['with-replies']
   const discussionKey = (overview) =>
@@ -132,8 +132,9 @@ export async function read(ctx, input, mode) {
     cacheEntry(state, id, cached)
   } else ctx.stats.cache_hits++
   if (wanted) discussion = projectDiscussion(discussion, opts)
-  if (mode === 'comments') return { id, pageUrl: note.pageUrl, ...discussion }
-  const result = { ...note }
+  const pageUrl = noteUrl(id)
+  if (mode === 'comments') return { id, pageUrl, ...discussion }
+  const result = { ...note, pageUrl }
   if (wanted) result.discussion = discussion
   if (opts.images) result.files = await images(ctx, note, opts.images)
   return result

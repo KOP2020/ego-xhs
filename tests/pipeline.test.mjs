@@ -17,9 +17,11 @@ import {
 } from '../ego-xhs/scripts/catalog.mjs'
 import { execute } from '../ego-xhs/scripts/runner.mjs'
 import { cacheEntry } from '../ego-xhs/scripts/read.mjs'
+import { cleanSource } from '../ego-xhs/scripts/ask.mjs'
 const id = 'a'.repeat(24),
   second = 'b'.repeat(24)
 const url = home + '/explore/' + id
+const citation = home + '/discovery/item/' + id
 const input = { id, url, title: '标题' }
 function setup() {
   const state = { links: {}, aliases: {}, cache: {}, tabs: {} }
@@ -100,6 +102,38 @@ test('source fragments survive other questions, remain distinct and label missin
   s.cache[id] = { note: { desc: '完整正文' } }
   assert.equal(preview(s, ['1'], { chars: 500 }).results[0].via, 'cache')
 })
+test('cached sources cite notes without changing private links or external websites', async () => {
+  const s = setup()
+  const web = 'https://example.org/a?query=1#part'
+  const signed = home + '/search_result/' + id + '?xsec_token=secret#part'
+  const result = {
+    query: 'q',
+    sources: [
+      cleanSource({ type: 'comment', link: 'xhsdiscover://item/' + id + '?xsecToken=secret' }),
+      cleanSource({ type: 'note', link: citation + '?xsec_source=pc_share' }),
+      cleanSource({ type: 'web', link: signed }),
+      cleanSource({ type: 'web', link: web }),
+      cleanSource({ type: 'note', link: '' }),
+    ],
+  }
+  addSources(s, result)
+  s.asks = { [JSON.stringify(['q', true, 5])]: result }
+  const run = (opts) =>
+    execute(null, s, { mode: 'ask', inputs: ['q'], opts: { limit: 5, sources: true, ...opts } }, {})
+  const full = await run()
+  assert.deepEqual(
+    full.sources.map((r) => r.url),
+    [citation, citation, citation, web, undefined],
+  )
+  assert.deepEqual(
+    preview(s, ['s3', 's4'], { chars: 10 }).results.map((r) => r.url),
+    [citation, web],
+  )
+  assert.ok((await run({ brief: true })).sources.every((r) => !('url' in r)))
+  assert.match(result.sources[0].url, /xsec_token=secret/)
+  assert.match(s.links[id], /xsec_token=secret/)
+  assert.equal(s.sources[2].url, signed)
+})
 test('a focused excerpt is contiguous, respects code points and indicates misses', () => {
   const str = '甲😀乙甲😀丙丁'
   const r = passage(str, { chars: 4, focus: '丙' })
@@ -157,6 +191,7 @@ test('preview runs with no browser or account even when command invoked from ano
   mkdirSync(base, { recursive: true })
   const file = join(base, 'state.json')
   const state = setup()
+  state.links[id] = home + '/search_result/' + id + '?xsec_token=secret#part'
   state.cache[id] = { skim: { desc: '全文' } }
   writeFileSync(file, JSON.stringify(state))
   const cli = fileURLToPath(new URL('../ego-xhs/scripts/xhs.mjs', import.meta.url))
@@ -175,6 +210,9 @@ test('preview runs with no browser or account even when command invoked from ano
   assert.match(run('skim', '1', '--jobs', '4').error, /jobs/)
   assert.match(run('comments', '1', '--threads', '--with-replies').error, /评论/)
   assert.equal(run('list', '--brief').results[0].ref, 1)
+  assert.equal(run('list').results[0].url, citation)
+  assert.equal(run('list', '1', '--compact').results[0].url, citation)
+  assert.equal(readFileSync(file, 'utf8'), JSON.stringify(state))
 })
 
 test('benchmark compares matching references and distinguishes truncation from missing data', async () => {
@@ -204,6 +242,8 @@ test('benchmark compares matching references and distinguishes truncation from m
 
 test('a standalone link opens in a browser detail tab even when a search tab exists', async () => {
   const s = setup()
+  const signed = url + '?xsec_token=secret'
+  s.links[id] = signed
   s.tabs.search = 'p1'
   let urlNow = 'about:blank'
   const p = new Proxy(
@@ -236,11 +276,12 @@ test('a standalone link opens in a browser detail tab even when a search tab exi
   const result = await execute(task, s, req, stats)
   assert.equal(result.results[0].via, 'page')
   assert.equal(result.results[0].text, 'full')
-  assert.equal(urlNow, url)
+  assert.equal(urlNow, signed)
+  assert.equal(result.results[0].pageUrl, citation)
   assert.equal(stats.navigations, 1)
   const extra = await execute({}, s, { ...req, mode: 'read', opts: { new: true } }, stats)
   assert.equal(extra.bodyOmitted, true)
-  assert.equal(extra.pageUrl, url)
+  assert.equal(extra.pageUrl, citation)
   assert.equal(extra.desc, undefined)
   const repeated = await execute({}, s, { ...req, mode: 'read', opts: { new: true } }, stats)
   assert.deepEqual(repeated.results, [])

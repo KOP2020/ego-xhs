@@ -9,6 +9,18 @@ export function noteId(value) {
       return u.pathname.match(notePath)?.[1]?.toLowerCase()
   } catch {}
 }
+
+// For citations only. Browser navigation uses the original card or session URL.
+export function noteUrl(id) {
+  return home + '/discovery/item/' + id
+}
+
+// A 点点 web source may itself point to a note.
+export function sourceLink({ id, url }) {
+  const key = id || (url && noteId(url))
+  return key ? noteUrl(key) : url
+}
+
 export function target(raw, user = false) {
   const text = raw.trim()
   const value = text

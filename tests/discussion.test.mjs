@@ -97,6 +97,7 @@ test('page by root ID despite reordering, duplicate DOM rows and changing page s
   )
   f.set(block('p2') + block('p2') + block('added') + block('p3') + block('p1') + block('p4') + end, 5)
   const next = await f.run({ more: true, limit: 1 })
+  assert.equal(next.pageUrl, home + '/discovery/item/' + id)
   assert.deepEqual(
     next.results.map((c) => c.id),
     ['added'],
@@ -112,7 +113,9 @@ test('page by root ID despite reordering, duplicate DOM rows and changing page s
   assert.equal(last.hasMore, false)
   assert.equal(last.partial, true)
   assert.equal(last.missing, 3)
-  assert.equal((await f.run({ more: true }, ['1'], null)).stopReason, 'end')
+  const done = await f.run({ more: true }, ['1'], null)
+  assert.equal(done.stopReason, 'end')
+  assert.equal(done.pageUrl, next.pageUrl)
   assert.equal(f.navigations(), 0)
   const rows = corpus(f.state, []).records.filter((x) => x.source_type === 'comment')
   assert.equal(rows.length, 5)

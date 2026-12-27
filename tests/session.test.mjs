@@ -27,6 +27,7 @@ import { visual } from '../ego-xhs/scripts/visual.mjs'
 const id = 'a'.repeat(24),
   other = 'b'.repeat(24)
 const url = home + '/explore/' + id
+const citation = home + '/discovery/item/' + id
 const signed = url + '?xsec_token=secret'
 const image = 'https://fixture.xhscdn.com/image?sign=secret'
 const author = 'c'.repeat(24)
@@ -111,6 +112,7 @@ test('Note metadata and ordered images are available without a download', async 
   assert.equal(records[0].text, note.desc)
   assert.equal(records[0].author_id, author)
   assert.equal(records[0].image_count, 3)
+  assert.ok(records.slice(0, 4).every((r) => r.source_url === citation))
   assert.deepEqual(
     records.slice(1, 4).map((r) => [r.image_index, r.available]),
     [
@@ -162,7 +164,7 @@ test('JSONL is read-only, excludes private fields and keeps distinct source exce
   assert.equal(lines[2].commented_at, new Date(time).toISOString())
   const scoped = JSON.parse(run('corpus', '1', id).stdout)
   assert.equal(scoped.records.length, 5)
-  assert.ok(scoped.records.every((r) => r.ref === 1 && r.source_url === url))
+  assert.ok(scoped.records.every((r) => r.ref === 1 && r.source_url === citation))
   assert.equal(JSON.parse(run('stats').stdout).available.comments, 2)
   assert.equal(JSON.parse(run('comments', '--match', 'reply').stdout).results[0].results.length, 2)
   const error = run('corpus', '999', '--format=jsonl')
@@ -223,6 +225,7 @@ test('overview does not mark cached replies delivered, and matches retain contex
     ],
   )
   assert.equal(roots.results[0].visible, undefined)
+  assert.equal(roots.results[0].pageUrl, citation)
   const matches = await run([], { match: 'RePly' })
   assert.equal(matches.searched, 2)
   assert.deepEqual(
@@ -262,6 +265,7 @@ test('prior search pagination uses its own cursor without switching the live tab
     )
   const next = await run()
   assert.equal(next.results[0].ref, 2)
+  assert.equal(next.results[0].url, home + '/discovery/item/' + other)
   assert.equal(next.results[0].ranks[0].rank, 2)
   assert.equal(s.search.sent, 7)
   assert.equal(s.searches[key('a')].sent, 2)

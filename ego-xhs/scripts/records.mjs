@@ -1,5 +1,5 @@
 import { threadRef } from './comment-pages.mjs'
-import { home } from './shared.mjs'
+import { noteUrl, sourceLink } from './shared.mjs'
 import { inputsFor } from './catalog.mjs'
 import { observedComments } from './comments.mjs'
 
@@ -17,7 +17,7 @@ export function imagesFor(state, id) {
   return entry?.note?.cover ? [{ url: entry.note.cover }] : []
 }
 
-function sourceUrl(raw) {
+function stripUrlParams(raw) {
   if (!raw || !URL.canParse(raw)) return
   const u = new URL(raw)
   if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) return
@@ -26,7 +26,7 @@ function sourceUrl(raw) {
 export function safeText(value) {
   if (typeof value !== 'string') return
   return value
-    .replace(/https?:\/\/[^\s<>"'，。！？【】\u3000-\u9fff]+/gi, (raw) => sourceUrl(raw) || '')
+    .replace(/https?:\/\/[^\s<>"'，。！？【】\u3000-\u9fff]+/gi, (raw) => stripUrlParams(raw) || '')
     .replace(/xsec_?(token|source)(?:=|%3d)[^\s&#，。\u3000-\u9fff]+/gi, '[redacted]')
 }
 
@@ -38,7 +38,7 @@ export function corpus(state, inputs) {
     const row = state.collection[id]
     const entry = state.cache[id]
     const note = entry?.note || state.archive?.[id]
-    const common = { ref: row.ref, note_id: id, source_url: home + '/explore/' + id }
+    const common = { ref: row.ref, note_id: id, source_url: noteUrl(id) }
     const images = imagesFor(state, id)
     const comments = observedComments(discussionFor(state, id))
     const body_status = note
@@ -114,7 +114,7 @@ export function corpus(state, inputs) {
       kind: s.type,
       ref: s.ref,
       note_id: s.id,
-      source_url: s.id ? home + '/explore/' + s.id : sourceUrl(s.url),
+      source_url: stripUrlParams(sourceLink(s)),
       query: safeText(s.query),
       title: safeText(s.title),
       author: safeText(s.author),

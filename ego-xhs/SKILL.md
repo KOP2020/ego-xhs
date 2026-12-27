@@ -23,7 +23,9 @@ description: 用本机 ego-lite 检索小红书（XHS、RedNote），批量阅�
 
 ## 会话与引用
 
-一次性命令自动关闭空间。多步任务用 `start` 创建独立会话，每次传入 `--session UUID`。同一会话逐条执行命令，批量读取由命令内部调度。`--brief` 返回短编号，`--new` 省略已返回的内容。引用前用 `list --compact` 或 `read` 取得无访问参数的原帖链接。正常完成后运行 `finish --session UUID`。
+一次性命令自动关闭空间。多步任务用 `start` 创建独立会话，每次传入 `--session UUID`。同一会话逐条执行命令，批量读取由命令内部调度。`--brief` 返回短编号，`--new` 省略已返回的内容。会话内按编号继续阅读。正常完成后运行 `finish --session UUID`。
+
+回答和交付物引用原帖时，直接使用工具返回的 `https://www.xiaohongshu.com/discovery/item/{笔记ID}` 链接。只有编号时用 `list --compact` 取回链接。
 
 跨批分析可用 `corpus --session UUID --format jsonl` 读取会话中已取得的完整正文、评论、图片索引和点点摘录。根据问题选择处理方法。不要直接读取或分享内部会话文件。用 `stats` 核对已获取和已返回的范围。
 

@@ -2,7 +2,7 @@ import { briefComments } from './comment-pages.mjs'
 import { visual } from './visual.mjs'
 import { ask } from './ask.mjs'
 import { search } from './search.mjs'
-import { target, mergeRows } from './shared.mjs'
+import { target, mergeRows, sourceLink } from './shared.mjs'
 import { catalog, remember, addSources, preview, cards, resolveInput } from './catalog.mjs'
 import { batch } from './batch.mjs'
 import { findComments } from './comments.mjs'
@@ -39,7 +39,7 @@ export async function execute(task, state, request, stats) {
     return {
       results: cards(
         state,
-        ids.map((id) => ({ ...state.collection[id], url: state.links[id] })),
+        ids.map((id) => state.collection[id]),
         opts,
       ),
     }
@@ -103,10 +103,14 @@ export async function execute(task, state, request, stats) {
       addSources(state, result)
       state.asks[key] = result
     }
-    if (!opts.brief || !result.sources) return result
+    if (!result.sources) return result
     return {
       ...result,
-      sources: result.sources.map(({ source, ref, type, title }) => ({ source, ref, type, title })),
+      sources: result.sources.map((item) => {
+        if (!opts.brief) return { ...item, url: sourceLink(item) }
+        const { source, ref, type, title } = item
+        return { source, ref, type, title }
+      }),
     }
   }
   if (mode === 'suggest') return search(ctx, inputs[0], mode)

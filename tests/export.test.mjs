@@ -111,11 +111,12 @@ test('selected bytes and clean cross-note sources survive finish, with or withou
     ref: 1,
     image_index: 2,
     note_id: a,
-    source_url: home + '/explore/' + a,
+    source_url: home + '/discovery/item/' + a,
     title: 'Full title',
     author: 'Author A',
   })
   assert.equal(entries[0].author, 'B')
+  assert.equal(entries[0].source_url, home + '/discovery/item/' + b)
   for (const secret of [dir, session, 'secret', 'xhscdn', '?sign', 'fileId', 'query'])
     assert.ok(!JSON.stringify(entries).includes(secret))
   const second = local('images', '1.2', '--output-dir', join(dir, 'offline'))

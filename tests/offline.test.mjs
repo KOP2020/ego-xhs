@@ -58,6 +58,7 @@ test('share text, short URLs and domain restrictions', () => {
   ])
     assert.throws(() => target(invalid))
   assert.equal(noteId(home + '/search_result/' + id), id)
+  assert.equal(noteId(target(home + '/discovery/item/' + id)), id)
 })
 test('search results preserve signed URL and merge related queries', () => {
   const f = fixture(
@@ -405,6 +406,18 @@ function clickFixture(options = {}) {
     )
   return { s, run, clicked, stats, p, cards, task, currentDoc: () => doc }
 }
+
+test('reading a search card preserves its private URL and cites the verified note', async () => {
+  const { s, clicked, stats, task } = clickFixture()
+  const signed = home + '/search_result/' + id + '?xsec_token=secret'
+  s.links[id] = signed
+  const req = { mode: 'read', inputs: ['1'], opts: { session: 'test' } }
+  const note = await execute(task, s, req, stats)
+  assert.equal(note.pageUrl, home + '/discovery/item/' + id)
+  assert.equal(s.links[id], signed)
+  assert.equal((await execute(null, s, req, stats)).pageUrl, note.pageUrl)
+  assert.deepEqual(clicked, [id])
+})
 
 test('click resolves by ID rather than rank, reports missing cards and reuses rendered details', async () => {
   const { s, run, clicked, stats } = clickFixture()
