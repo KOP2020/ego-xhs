@@ -107,7 +107,7 @@ export async function execute(task, state, request, stats) {
     return {
       ...result,
       sources: result.sources.map((item) => {
-        if (!opts.brief) return { ...item, url: sourceLink(item) }
+        if (!opts.brief) return { ...item, url: sourceLink(item, state.links) }
         const { source, ref, type, title } = item
         return { source, ref, type, title }
       }),

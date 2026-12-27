@@ -21,7 +21,9 @@ export async function skim(ctx, input) {
     date: note.date || date,
     published_at: note.published_at,
     updated_at: note.updated_at,
-    ...(!opts.session ? { pageUrl: noteUrl(note.id) } : {}),
+    ...(!opts.session
+      ? { pageUrl: noteUrl(note.id, state.links[note.id], note.pageUrl, input) }
+      : {}),
     ...passage(note.desc || '', opts),
     mediaCount: note.mediaCount ?? note.media?.length,
     ...(note.hasVideo ? { hasVideo: true } : {}),

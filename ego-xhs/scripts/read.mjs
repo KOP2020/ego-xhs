@@ -67,7 +67,7 @@ export async function read(ctx, input, mode) {
   const page = state.commentPages?.[id]
   if (opts.more && page.done) {
     ctx.stats.cache_hits++
-    return { id, pageUrl: noteUrl(id), ...endOfComments(page) }
+    return { id, pageUrl: noteUrl(id, state.links[id], url), ...endOfComments(page) }
   }
   const wanted = mode === 'comments' || !!opts.comments || !!opts['with-replies']
   const discussionKey = (overview) =>
@@ -132,7 +132,7 @@ export async function read(ctx, input, mode) {
     cacheEntry(state, id, cached)
   } else ctx.stats.cache_hits++
   if (wanted) discussion = projectDiscussion(discussion, opts)
-  const pageUrl = noteUrl(id)
+  const pageUrl = noteUrl(id, state.links[id], url)
   if (mode === 'comments') return { id, pageUrl, ...discussion }
   const result = { ...note, pageUrl }
   if (wanted) result.discussion = discussion

@@ -1,4 +1,4 @@
-import { noteId, noteUrl, sourceLink, target, mergeRanks } from './shared.mjs'
+import { home, noteId, noteToken, noteUrl, sourceLink, target, mergeRanks } from './shared.mjs'
 
 // Short references are append-only within a session. Cache eviction never renumbers them.
 export function catalog(state) {
@@ -32,8 +32,7 @@ export function remember(state, row, from) {
   if (row.cover && !row.pageUrl) assets.cover = row.cover
   if (row.pictures) assets.pictures = row.pictures
   const authorId = row.author_id || row.author_url?.match(/\/user\/profile\/([a-f0-9]{24})/i)?.[1]
-  if (!state.links[id] || !state.links[id].includes('xsec_token=') || url.includes('xsec_token='))
-    state.links[id] = url
+  if (!noteToken(id, state.links[id]) || noteToken(id, url)) state.links[id] = url
   const entry = (state.collection[id] = {
     ...old,
     retrieved_at: old?.retrieved_at || row.retrieved_at || new Date().toISOString(),
@@ -122,7 +121,7 @@ export function preview(state, inputs, opts) {
       const { quote, url, key, ...rest } = source
       return {
         ...rest,
-        ...(source.type === 'web' ? { url: sourceLink(source) } : {}),
+        ...(source.type === 'web' ? { url: sourceLink(source, state.links) } : {}),
         via: quote ? 'source' : 'title',
         ...passage(quote || '', opts),
       }
@@ -155,7 +154,7 @@ export function preview(state, inputs, opts) {
 export function cards(state, rows, opts) {
   return rows.map((row) => {
     const { ref, ranks } = state.collection[row.id]
-    if (!opts.brief) return { ...row, ref, url: noteUrl(row.id) }
+    if (!opts.brief) return { ...row, ref, url: noteUrl(row.id, state.links[row.id], row.url) }
     const { title, author, date, likes } = row
     return { ref, title, author, date, likes, ...(opts.ranks ? { ranks: row.ranks || ranks } : {}) }
   })
@@ -173,8 +172,10 @@ export function compact(data) {
       if (['author_url', 'authorHrefRaw', 'cover', 'tags', 'location'].includes(key))
         return undefined
       if (key === 'media') return value.length
-      if (key === 'url' && value.startsWith('https://www.xiaohongshu.com/'))
-        return value.split('?')[0]
+      if (key === 'url' && value.startsWith(home + '/')) {
+        const id = noteId(value)
+        return id ? noteUrl(id, value) : value.split('?')[0]
+      }
       return value
     }),
   )

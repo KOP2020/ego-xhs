@@ -409,11 +409,17 @@ function clickFixture(options = {}) {
 
 test('reading a search card preserves its private URL and cites the verified note', async () => {
   const { s, clicked, stats, task } = clickFixture()
-  const signed = home + '/search_result/' + id + '?xsec_token=secret'
+  const signed = home + '/search_result/' + id + '?xsec_token=sample&unrelated=secret'
   s.links[id] = signed
   const req = { mode: 'read', inputs: ['1'], opts: { session: 'test' } }
   const note = await execute(task, s, req, stats)
-  assert.equal(note.pageUrl, home + '/discovery/item/' + id)
+  assert.equal(
+    note.pageUrl,
+    home +
+      '/discovery/item/' +
+      id +
+      '?source=webshare&xhsshare=pc_web&xsec_token=sample&xsec_source=pc_share',
+  )
   assert.equal(s.links[id], signed)
   assert.equal((await execute(null, s, req, stats)).pageUrl, note.pageUrl)
   assert.deepEqual(clicked, [id])

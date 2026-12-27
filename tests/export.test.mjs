@@ -40,7 +40,7 @@ function fixture(t) {
     state,
     {
       id: a,
-      url: home + '/explore/' + a + '?xsec_token=secret',
+      url: home + '/explore/' + a + '?xsec_token=sample%3D&other=secret#private',
       title: 'Title A',
       author: 'A',
       pictures: [{}, { url, fileId: 'same-file-key', width: 1, height: 1 }],
@@ -111,7 +111,11 @@ test('selected bytes and clean cross-note sources survive finish, with or withou
     ref: 1,
     image_index: 2,
     note_id: a,
-    source_url: home + '/discovery/item/' + a,
+    source_url:
+      home +
+      '/discovery/item/' +
+      a +
+      '?source=webshare&xhsshare=pc_web&xsec_token=sample=&xsec_source=pc_share',
     title: 'Full title',
     author: 'Author A',
   })

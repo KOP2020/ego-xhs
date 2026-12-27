@@ -1,5 +1,5 @@
 import { threadRef } from './comment-pages.mjs'
-import { noteUrl, sourceLink } from './shared.mjs'
+import { noteId, noteUrl, sourceLink } from './shared.mjs'
 import { inputsFor } from './catalog.mjs'
 import { observedComments } from './comments.mjs'
 
@@ -30,7 +30,7 @@ export function safeText(value) {
     .replace(/xsec_?(token|source)(?:=|%3d)[^\s&#，。\u3000-\u9fff]+/gi, '[redacted]')
 }
 
-// Only named public fields cross this boundary. No signed links, media URLs or session paths.
+// Only the source_url field can include note share parameters.
 export function corpus(state, inputs) {
   const ids = new Set(inputs.length ? inputsFor(state, inputs) : state.refs)
   const records = []
@@ -38,7 +38,7 @@ export function corpus(state, inputs) {
     const row = state.collection[id]
     const entry = state.cache[id]
     const note = entry?.note || state.archive?.[id]
-    const common = { ref: row.ref, note_id: id, source_url: noteUrl(id) }
+    const common = { ref: row.ref, note_id: id, source_url: noteUrl(id, state.links[id]) }
     const images = imagesFor(state, id)
     const comments = observedComments(discussionFor(state, id))
     const body_status = note
@@ -108,13 +108,14 @@ export function corpus(state, inputs) {
   }
   for (const s of state.sources) {
     if (inputs.length && !ids.has(s.id)) continue
+    const link = sourceLink(s, state.links)
     records.push({
       source_type: 'diandian',
       source: s.source,
       kind: s.type,
       ref: s.ref,
       note_id: s.id,
-      source_url: stripUrlParams(sourceLink(s)),
+      source_url: noteId(link) ? link : stripUrlParams(link),
       query: safeText(s.query),
       title: safeText(s.title),
       author: safeText(s.author),

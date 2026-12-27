@@ -10,15 +10,29 @@ export function noteId(value) {
   } catch {}
 }
 
-// For citations only. Browser navigation uses the original card or session URL.
-export function noteUrl(id) {
-  return home + '/discovery/item/' + id
+// Only use the note's own parameter. Never forward other query fields or fragments.
+export function noteToken(id, link) {
+  if (!link || !id || noteId(link) !== id.toLowerCase()) return
+  const values = new URL(link).searchParams.getAll('xsec_token')
+  if (values.length === 1 && /^[A-Za-z0-9_+/-]+={0,2}$/.test(values[0])) return values[0]
+}
+
+// Match the web share menu, including literal base64 padding. Navigation still uses the card URL.
+export function noteUrl(id, ...links) {
+  const base = home + '/discovery/item/' + id
+  for (const link of links) {
+    const token = noteToken(id, link)
+    if (!token) continue
+    const value = encodeURIComponent(token).replaceAll('%3D', '=')
+    return base + '?source=webshare&xhsshare=pc_web&xsec_token=' + value + '&xsec_source=pc_share'
+  }
+  return base
 }
 
 // A 点点 web source may itself point to a note.
-export function sourceLink({ id, url }) {
+export function sourceLink({ id, url }, links) {
   const key = id || (url && noteId(url))
-  return key ? noteUrl(key) : url
+  return key ? noteUrl(key, links?.[key], url) : url
 }
 
 export function target(raw, user = false) {
@@ -145,8 +159,7 @@ export function mergeRows(rows) {
     const id = noteId(row.url)
     if (!id) continue
     const prev = seen.get(id)
-    const best =
-      !prev || (!prev.url.includes('xsec_token=') && row.url.includes('xsec_token=')) ? row : prev
+    const best = !prev || (!noteToken(id, prev.url) && noteToken(id, row.url)) ? row : prev
     seen.set(id, {
       ...best,
       ...(row.ranks || prev?.ranks ? { ranks: mergeRanks(prev?.ranks, row.ranks) } : {}),

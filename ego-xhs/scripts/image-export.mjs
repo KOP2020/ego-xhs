@@ -63,7 +63,7 @@ export function exportImages(dir, state, result) {
         ref,
         image_index: index,
         note_id: id,
-        source_url: noteUrl(id),
+        source_url: noteUrl(id, state.links[id]),
         title: safeText(note?.title || row.title) || null,
         author: safeText(note?.author || row.author) || null,
       })

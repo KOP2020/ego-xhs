@@ -85,7 +85,7 @@ function parse() {
     ),
   })
   if (opts.version) {
-    console.log('0.7.2')
+    console.log('0.7.3')
     return
   }
   if (!mode || opts.help) {

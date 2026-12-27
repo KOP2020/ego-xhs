@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { orderedPool } from '../ego-xhs/scripts/batch.mjs'
-import { home, mergeRows } from '../ego-xhs/scripts/shared.mjs'
+import { home, mergeRows, noteUrl, noteId } from '../ego-xhs/scripts/shared.mjs'
 import {
   catalog,
+  compact,
   remember,
   preview,
   addSources,
@@ -21,7 +22,11 @@ import { cleanSource } from '../ego-xhs/scripts/ask.mjs'
 const id = 'a'.repeat(24),
   second = 'b'.repeat(24)
 const url = home + '/explore/' + id
-const citation = home + '/discovery/item/' + id
+const bare = home + '/discovery/item/' + id
+const citation =
+  bare + '?source=webshare&xhsshare=pc_web&xsec_token=sample_-==&xsec_source=pc_share'
+const signed =
+  home + '/search_result/' + id + '?xsec_token=sample_-%3D%3D&xsec_source=&extra=private#part'
 const input = { id, url, title: '标题' }
 function setup() {
   const state = { links: {}, aliases: {}, cache: {}, tabs: {} }
@@ -29,6 +34,50 @@ function setup() {
   remember(state, input, 'q')
   return state
 }
+test('share URLs keep only the matching note token, including padding, across compact output', () => {
+  assert.equal(noteUrl(id, signed), citation)
+  assert.equal(noteUrl(id, citation), citation)
+  assert.equal(noteId(citation), id)
+  assert.equal(compact({ url: citation }).url, citation)
+  assert.equal(compact({ url: signed }).url, citation)
+  assert.equal(
+    compact({ url: home + '/user/profile/' + id + '?key=secret' }).url,
+    home + '/user/profile/' + id,
+  )
+  const escaped = noteUrl(id, url + '?xsec_token=a%2Bb%2Fc%3D')
+  assert.equal(new URL(escaped).searchParams.get('xsec_token'), 'a+b/c=')
+})
+test('missing, ambiguous, foreign or mismatched parameters fall back to the same note by ID', () => {
+  for (const link of [
+    undefined,
+    url,
+    url + '?xsec_token=',
+    url + '?xsec_token=%20',
+    url + '?xsec_token=abc%26other%3Dprivate',
+    url + '?xsec_token=a&xsec_token=b',
+    signed.replace(id, second),
+    signed.replace('www.', 'other.'),
+    signed.replace('www.', 'user@www.'),
+    'not a URL',
+  ]) {
+    assert.equal(noteUrl(id, link), bare)
+    assert.equal(noteUrl(id, link, signed), citation)
+  }
+})
+test('search merges prefer usable tokens and retain them for later references', async () => {
+  const s = setup()
+  const noToken = { ...input, url: url + '?xsec_token=' }
+  const [merged] = mergeRows([noToken, { ...input, url: signed }])
+  assert.equal(merged.url, signed)
+  remember(s, merged, 'q')
+  remember(s, noToken, 'q')
+  assert.equal(s.links[id], signed)
+  const list = (opts) => execute(null, s, { mode: 'list', inputs: ['1'], opts }, {})
+  assert.equal((await list({})).results[0].url, citation)
+  assert.ok(!('url' in (await list({ brief: true })).results[0]))
+  remember(s, { ...input, url: url + '?xsec_token=fresh' }, 'q')
+  assert.equal((await list({})).results[0].url, citation.replace('sample_-==', 'fresh'))
+})
 test('short references never change after cache eviction or merging aliases', () => {
   const s = setup()
   for (let i = 0; i < 65; i++) cacheEntry(s, String(i), { note: { id: String(i) } })
@@ -105,12 +154,11 @@ test('source fragments survive other questions, remain distinct and label missin
 test('cached sources cite notes without changing private links or external websites', async () => {
   const s = setup()
   const web = 'https://example.org/a?query=1#part'
-  const signed = home + '/search_result/' + id + '?xsec_token=secret#part'
   const result = {
     query: 'q',
     sources: [
-      cleanSource({ type: 'comment', link: 'xhsdiscover://item/' + id + '?xsecToken=secret' }),
-      cleanSource({ type: 'note', link: citation + '?xsec_source=pc_share' }),
+      cleanSource({ type: 'comment', link: 'xhsdiscover://item/' + id + '?xsecToken=sample_-==' }),
+      cleanSource({ type: 'note', link: bare }),
       cleanSource({ type: 'web', link: signed }),
       cleanSource({ type: 'web', link: web }),
       cleanSource({ type: 'note', link: '' }),
@@ -130,8 +178,8 @@ test('cached sources cite notes without changing private links or external websi
     [citation, web],
   )
   assert.ok((await run({ brief: true })).sources.every((r) => !('url' in r)))
-  assert.match(result.sources[0].url, /xsec_token=secret/)
-  assert.match(s.links[id], /xsec_token=secret/)
+  assert.match(result.sources[0].url, /xsec_token=sample_-%3D%3D/)
+  assert.equal(s.links[id], result.sources[0].url)
   assert.equal(s.sources[2].url, signed)
 })
 test('a focused excerpt is contiguous, respects code points and indicates misses', () => {
@@ -191,7 +239,7 @@ test('preview runs with no browser or account even when command invoked from ano
   mkdirSync(base, { recursive: true })
   const file = join(base, 'state.json')
   const state = setup()
-  state.links[id] = home + '/search_result/' + id + '?xsec_token=secret#part'
+  state.links[id] = signed
   state.cache[id] = { skim: { desc: '全文' } }
   writeFileSync(file, JSON.stringify(state))
   const cli = fileURLToPath(new URL('../ego-xhs/scripts/xhs.mjs', import.meta.url))
@@ -242,7 +290,6 @@ test('benchmark compares matching references and distinguishes truncation from m
 
 test('a standalone link opens in a browser detail tab even when a search tab exists', async () => {
   const s = setup()
-  const signed = url + '?xsec_token=secret'
   s.links[id] = signed
   s.tabs.search = 'p1'
   let urlNow = 'about:blank'

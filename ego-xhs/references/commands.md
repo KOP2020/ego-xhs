@@ -20,9 +20,11 @@
 
 ## 引用原帖
 
-原帖链接统一使用 `https://www.xiaohongshu.com/discovery/item/{笔记ID}`，不含访问参数。搜索、作者笔记列表、`list` 和点点来源使用 `url`，详情、评论和一次性泛读使用 `pageUrl`，`corpus` 和配图清单使用 `source_url`。简版结果只有编号时，用 `list REF --compact --session UUID` 取回链接。
+搜索、作者笔记列表、`list` 和点点来源使用 `url`，详情、评论和一次性泛读使用 `pageUrl`，`corpus` 和配图清单使用 `source_url`。简版结果只有编号时，用 `list REF --compact --session UUID` 在本地取回分享链接。
 
-这类链接方便在手机上打开原帖，电脑浏览器可能提示访问受限。会话内继续阅读时传入 `ref` 或笔记 ID，工具会使用原搜索卡片或会话中保存的访问地址。
+工具在本地用同一篇笔记的 `xsec_token` 生成网页分享链接。链接保留 `source=webshare`、`xhsshare=pc_web`、`xsec_token` 和 `xsec_source=pc_share`。引用时保留完整链接。缺少可用参数时返回 `https://www.xiaohongshu.com/discovery/item/{笔记ID}`，电脑浏览器可能提示访问受限。
+
+会话内继续阅读时传入 `ref` 或笔记 ID，工具会使用原搜索卡片或会话中保存的访问地址。生成分享链接不会发起额外请求，也不会检查链接是否仍然有效。
 
 ## 检索
 
@@ -81,7 +83,7 @@
 用 `images REF.INDEX [...] --output-dir DIR` 把选中的配图保存到会话缓存以外的目录。相对路径以运行命令时的工作目录为准。缺少的目录会自动创建。每批使用单独目录，已有同名图片或 `manifest.json` 时停止导出，不覆盖原文件。
 
 - `files[].path` 是导出文件的绝对路径，`manifest` 是来源清单的绝对路径。与 `--size` 合用时保存缩放后的 JPEG。未要求缩放且所有选图均已缓存时，可完全离线导出，包括窗口已交还时。
-- `manifest.json` 包含 `schema: 1` 和按选择顺序排列的 `files`。每项记录相对文件名 `file`、笔记编号 `ref`、配图序号 `image_index`、笔记 ID `note_id`、不带访问参数的原帖链接 `source_url`、标题 `title` 和作者 `author`。缺失的标题或作者为 null。
+- `manifest.json` 包含 `schema: 1` 和按选择顺序排列的 `files`。每项记录相对文件名 `file`、笔记编号 `ref`、配图序号 `image_index`、笔记 ID `note_id`、原帖分享链接 `source_url`、标题 `title` 和作者 `author`。缺失的标题或作者为 null。
 - 部分配图不可用时，清单仅列出成功导出的文件。检查命令返回的 `partial` 和 `errors`，按原图序号核对。
 
 ## 评论
@@ -115,7 +117,7 @@
 
 ## 会话数据
 
-`corpus [REF...] --session UUID` 默认返回 `schema: 1` 和 `records`。加 `--format jsonl` 后标准输出每行一个对象，失败时写入标准错误并返回非零退出码。省略编号时包含整个会话，指定编号时只保留相关笔记及其来源。可按 `note_id` 关联，`ref` 只在本会话有效。来源链接 `source_url` 不带查询参数和片段，部分链接直接打开时可能需要重新搜索。
+`corpus [REF...] --session UUID` 默认返回 `schema: 1` 和 `records`。加 `--format jsonl` 后标准输出每行一个对象，失败时写入标准错误并返回非零退出码。省略编号时包含整个会话，指定编号时只保留相关笔记及其来源。可按 `note_id` 关联，`ref` 只在本会话有效。`source_url` 保留原帖分享参数，站外来源会去掉查询参数和片段。
 
 | source_type | 内容 |
 |---|---|

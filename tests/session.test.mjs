@@ -27,8 +27,12 @@ import { visual } from '../ego-xhs/scripts/visual.mjs'
 const id = 'a'.repeat(24),
   other = 'b'.repeat(24)
 const url = home + '/explore/' + id
-const citation = home + '/discovery/item/' + id
-const signed = url + '?xsec_token=secret'
+const citation =
+  home +
+  '/discovery/item/' +
+  id +
+  '?source=webshare&xhsshare=pc_web&xsec_token=sample=&xsec_source=pc_share'
+const signed = url + '?xsec_token=sample%3D&private=secret#hidden'
 const image = 'https://fixture.xhscdn.com/image?sign=secret'
 const author = 'c'.repeat(24)
 const cli = fileURLToPath(new URL('../ego-xhs/scripts/xhs.mjs', import.meta.url))
@@ -108,6 +112,7 @@ test('Note metadata and ordered images are available without a download', async 
   )
   assert.equal(r.results[0].text, 'abc')
   assert.equal(r.results[0].truncated, true)
+  assert.equal(r.results[0].pageUrl, citation)
   const { records } = corpus(s, [])
   assert.equal(records[0].text, note.desc)
   assert.equal(records[0].author_id, author)
@@ -123,7 +128,7 @@ test('Note metadata and ordered images are available without a download', async 
   )
   assert.equal(records[4].body_status, 'unread')
   assert.equal(s.downloads, undefined)
-  assert.doesNotMatch(JSON.stringify(records), /secret|xsec|xhscdn/)
+  assert.doesNotMatch(JSON.stringify(records), /secret|hidden|xhscdn/)
 })
 test('JSONL is read-only, excludes private fields and keeps distinct source excerpts', (t) => {
   const dir = tmp(t),
@@ -152,8 +157,12 @@ test('JSONL is read-only, excludes private fields and keeps distinct source exce
     })
   const result = run('corpus', '--format', 'jsonl')
   assert.equal(result.status, 0, result.stderr)
-  assert.doesNotMatch(result.stdout, /secret|xsec|xhscdn|private|session/i)
+  assert.doesNotMatch(result.stdout, /secret|hidden|xhscdn|private|session/i)
   const lines = result.stdout.trim().split('\n').map(JSON.parse)
+  for (const { source_url, ...fields } of lines) {
+    assert.doesNotMatch(JSON.stringify(fields), /xsec|sample=/)
+    if (fields.note_id === id) assert.equal(source_url, citation)
+  }
   assert.deepEqual(
     lines.map((x) => x.source_type),
     ['note', 'comment', 'comment', 'note', 'diandian', 'diandian', 'diandian'],
